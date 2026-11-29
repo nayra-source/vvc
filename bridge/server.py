@@ -26,6 +26,11 @@ _PIPE_BROKEN = False
 
 def _emit_fatal_and_exit(message: str, hint: str) -> None:
     try:
+        sys.stderr.write(f"[vvc-bridge] FATAL: {message} ({hint})\n")
+        sys.stderr.flush()
+    except OSError:
+        pass
+    try:
         payload = json.dumps(
             {"jsonrpc": "2.0", "method": "bridge.fatal", "params": {"message": message, "hint": hint}},
             separators=(",", ":"),

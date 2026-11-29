@@ -181,8 +181,11 @@ export class BridgeProcess {
 
   private resolvePython(): { cmd: string; prefixArgs: string[] } {
     const envPython = process.env.VVC_PYTHON?.trim();
-    if (envPython && fs.existsSync(envPython)) {
-      return { cmd: envPython, prefixArgs: [] };
+    if (envPython) {
+      if (fs.existsSync(envPython)) {
+        return { cmd: envPython, prefixArgs: [] };
+      }
+      console.error(`[vvc-bridge] VVC_PYTHON is set to "${envPython}" but does not exist; falling back.`);
     }
 
     const cfg = this.readConfig();
@@ -370,10 +373,13 @@ export class BridgeProcess {
       }
       const pyCheck = this.testPython();
       if (!pyCheck.ok) {
+        const errMsg = pyCheck.error ?? 'Python verification failed.';
+        console.error(`[vvc-bridge] Python check failed (${pyCheck.pythonPath}): ${errMsg}`);
+        this.logBridgeEvent(`gen=${gen} python check failed (${pyCheck.pythonPath}): ${errMsg}`);
         this.setStatus({
           state: 'failed',
           pid: null,
-          error: pyCheck.error ?? 'Python verification failed.',
+          error: errMsg,
           hint: pyCheck.hint,
         });
         return;
@@ -382,6 +388,9 @@ export class BridgeProcess {
       spawnCmd = cmd;
       spawnArgs = [...prefixArgs, '-u', serverScript, ...this.forwardedCliFlags()];
     }
+
+    console.error(`[vvc-bridge] gen=${gen} spawning: ${spawnCmd} ${spawnArgs.join(' ')}`);
+    this.logBridgeEvent(`gen=${gen} spawning: ${spawnCmd} ${spawnArgs.join(' ')}`);
 
     const bundledDeno = this.resolveBundledDeno();
     const bundledFfmpeg = this.resolveBundledTool('ffmpeg');
@@ -433,6 +442,7 @@ export class BridgeProcess {
         if (gen !== this.generation) return;
         for (const l of chunk.split(/\r?\n/)) {
           if (l.length > 0) {
+            console.error(`[vvc-bridge:stderr] ${l}`);
             this.stderrTail.push(l);
             if (this.stderrTail.length > 50) this.stderrTail.shift();
           }
@@ -441,12 +451,14 @@ export class BridgeProcess {
 
       child.on('error', (err: Error) => {
         if (gen !== this.generation) return;
+        console.error(`[vvc-bridge] gen=${gen} spawn error: ${err.message}`);
         this.logBridgeEvent(`gen=${gen} spawn error: ${err.message}`);
         this.handleDeadGeneration(gen, `Failed to start Python (${spawnCmd}): ${err.message}`, 'Check Python path in Settings & System Setup.');
       });
 
       child.on('exit', (code, signal) => {
         if (gen !== this.generation) return;
+        console.error(`[vvc-bridge] gen=${gen} exit code=${code ?? 'null'} signal=${signal ?? 'null'}`);
         this.logBridgeEvent(`gen=${gen} exit code=${code ?? 'null'} signal=${signal ?? 'null'}\n${this.stderrTail.slice(-50).join('\n')}`);
         if (this.proc === child) this.proc = null;
         if (this.shuttingDown) return;
@@ -530,6 +542,8 @@ export class BridgeProcess {
     try {
       msg = JSON.parse(line) as JsonRpcResponse;
     } catch {
+      console.error(`[vvc-bridge:stdout-nonjson] ${line}`);
+      this.logBridgeEvent(`stdout-nonjson: ${line}`);
       return;
     }
 
@@ -576,7 +590,8 @@ export class BridgeProcess {
         !child.stdin.writable ||
         child.stdin.writableEnded
       ) {
-        throw new BridgeUnavailableError('Python backend is not connected.');
+        const reason = this.status.error ? `${this.status.state}: ${this.status.error}` : `state=${this.status.state}`;
+        throw new BridgeUnavailableError(`Python backend is not connected (${reason}).`);
       }
 
       await new Promise<void>((resolve, reject) => {

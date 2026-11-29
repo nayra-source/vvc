@@ -84,6 +84,7 @@ async function runBridgeInit(gen: number): Promise<void> {
   } catch (err) {
     if (bridge.getGeneration() !== gen) return;
     const msg = err instanceof Error ? err.message : String(err);
+    console.error('[vvc-bridge] app.init failed:', msg);
     sendToRenderer('vvc:bridge-status', {
       state: 'failed',
       pid: null,
