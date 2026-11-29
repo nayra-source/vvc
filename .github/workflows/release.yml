@@ -1,0 +1,236 @@
+name: Release Installers
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version tag (e.g. v1.3.0) – leave blank for HEAD"
+        required: false
+
+permissions:
+  contents: write          # needed for gh release create / upload
+
+env:
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "20"
+
+jobs:
+  # ===========================================================================
+  # Stage 1 – Build the standalone Python backend with Nuitka
+  # ===========================================================================
+  build-backend:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest              # Apple Silicon runner
+            platform: macos-arm64
+            nuitka-extra: --macos-target-arch=arm64
+          - os: windows-latest
+            platform: windows-x64
+            nuitka-extra: ""
+          - os: ubuntu-22.04
+            platform: linux-x64
+            nuitka-extra: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install nuitka ordered-set zstandard
+
+      - name: Install FFmpeg (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg patchelf
+
+      - name: Compile backend with Nuitka
+        shell: bash
+        run: |
+          python -m nuitka \
+            --standalone \
+            --assume-yes-for-downloads \
+            --output-dir=build/nuitka \
+            --output-filename=vvc-bridge${{ runner.os == 'Windows' && '.exe' || '' }} \
+            --include-package=vvc \
+            --include-package=bridge \
+            --follow-imports \
+            --no-pyi-file \
+            ${{ matrix.nuitka-extra }} \
+            bridge/server.py
+
+      - name: Stage backend binary
+        shell: bash
+        run: |
+          mkdir -p build/bridge/${{ matrix.platform }}
+          cp -r build/nuitka/server.dist/* build/bridge/${{ matrix.platform }}/
+          # Nuitka names it server(.exe); rename to vvc-bridge
+          if [ -f "build/bridge/${{ matrix.platform }}/server" ]; then
+            mv "build/bridge/${{ matrix.platform }}/server" "build/bridge/${{ matrix.platform }}/vvc-bridge"
+          fi
+          if [ -f "build/bridge/${{ matrix.platform }}/server.exe" ]; then
+            mv "build/bridge/${{ matrix.platform }}/server.exe" "build/bridge/${{ matrix.platform }}/vvc-bridge.exe"
+          fi
+
+      - name: Upload backend artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-${{ matrix.platform }}
+          path: build/bridge/${{ matrix.platform }}
+          retention-days: 1
+
+  # ===========================================================================
+  # Stage 2 – Fetch platform FFmpeg binaries
+  # ===========================================================================
+  fetch-ffmpeg:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: macos-arm64
+          - os: windows-latest
+            platform: windows-x64
+          - os: ubuntu-22.04
+            platform: linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Python deps for fetch script
+        run: pip install -r requirements.txt
+
+      - name: Fetch FFmpeg
+        run: python tools/fetch_ffmpeg.py
+
+      - name: Upload FFmpeg artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-${{ matrix.platform }}
+          path: build/ffmpeg/${{ matrix.platform }}
+          retention-days: 1
+
+  # ===========================================================================
+  # Stage 3 – Build Electron installers per platform
+  # ===========================================================================
+  build-installer:
+    needs: [build-backend, fetch-ffmpeg]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: macos-arm64
+            dist-flag: --mac
+            artifact-glob: "app/release/*.dmg"
+          - os: windows-latest
+            platform: windows-x64
+            dist-flag: --win
+            artifact-glob: "app/release/*.exe"
+          - os: ubuntu-22.04
+            platform: linux-x64
+            dist-flag: --linux
+            artifact-glob: "app/release/*.AppImage"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      # Fetch the backend binary built in Stage 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: backend-${{ matrix.platform }}
+          path: build/bridge/${{ matrix.platform }}
+
+      # Fetch the FFmpeg binary from Stage 2
+      - uses: actions/download-artifact@v4
+        with:
+          name: ffmpeg-${{ matrix.platform }}
+          path: build/ffmpeg/${{ matrix.platform }}
+
+      - name: Make binaries executable (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          chmod +x build/bridge/${{ matrix.platform }}/vvc-bridge || true
+          chmod +x build/ffmpeg/${{ matrix.platform }}/ffmpeg || true
+          chmod +x build/ffmpeg/${{ matrix.platform }}/ffprobe || true
+
+      # Fetch Deno JS runtime (macOS only, as used by the existing config)
+      - name: Fetch Deno runtime (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          pip install -r requirements.txt
+          python tools/fetch_jsruntime.py
+
+      - name: Install Node dependencies
+        working-directory: app
+        run: npm ci
+
+      - name: Build Electron app & package installer
+        working-directory: app
+        env:
+          VVC_SIGN_MODE: never         # CI builds are unsigned; signing handled separately
+        run: npm run build && npx electron-builder ${{ matrix.dist-flag }} --publish never
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.platform }}
+          path: |
+            app/release/*.dmg
+            app/release/*.zip
+            app/release/*.exe
+            app/release/*.AppImage
+          retention-days: 5
+
+  # ===========================================================================
+  # Stage 4 – Publish to GitHub Releases (only on version tags)
+  # ===========================================================================
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-installer]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installer-*
+          path: dist
+          merge-multiple: true
+
+      - name: List release assets
+        run: find dist -type f | sort
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          gh release create "$TAG" \
+            --title "Viral Video Clipper $TAG" \
+            --generate-notes \
+            --draft \
+            dist/*

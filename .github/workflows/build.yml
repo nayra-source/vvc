@@ -1,0 +1,81 @@
+name: Build and Test Viral Video Clipper
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install FFmpeg (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg xvfb
+
+      - name: Install Python dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -r requirements.txt || .venv/Scripts/pip install -r requirements.txt
+
+      - name: Cache Deno runtime
+        uses: actions/cache@v4
+        with:
+          path: packaging/bin
+          key: deno-${{ runner.os }}-${{ hashFiles('packaging/jsruntime-manifest.json') }}
+
+      - name: Fetch Deno JS runtime & verify notices
+        run: |
+          .venv/bin/python tools/fetch_jsruntime.py || .venv/Scripts/python tools/fetch_jsruntime.py
+          .venv/bin/python tools/make_notices.py --check || .venv/Scripts/python tools/make_notices.py --check
+
+      - name: Install Node dependencies & verify
+        working-directory: app
+        run: |
+          npm ci
+          npm run build
+          npm run typecheck
+          npm run lint
+          npm run check:contrast
+          node dist/tools/palette-audit.js
+
+      - name: Run E2E tests (macOS/Windows)
+        if: runner.os != 'Linux'
+        working-directory: app
+        run: npm run test:e2e
+
+      - name: Run E2E tests (Linux xvfb)
+        if: runner.os == 'Linux'
+        working-directory: app
+        run: xvfb-run --auto-servernum npm run test:e2e
+
+      - name: Package unsigned installer
+        working-directory: app
+        run: npm run package
+
+      - name: Audit packaged artifacts
+        run: .venv/bin/python tools/audit_package.py || .venv/Scripts/python tools/audit_package.py
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vvc-${{ matrix.os }}
+          path: app/release/*

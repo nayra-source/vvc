@@ -1,0 +1,14 @@
+{
+  "name": "cpython-standalone",
+  "version": "3.12.16",
+  "release": "20261124",
+  "provider": "Astral python-build-standalone",
+  "license": "PSF-2.0",
+  "targets": {
+    "darwin-arm64": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.12.16%2B20261124-aarch64-apple-darwin-install_only.tar.gz",
+      "sha256": "431b99a9c2cdd37ad9b06e425be0e520d2dbce0552abe454257abef592fe3634",
+      "python_rel": "python/bin/python3.12"
+    }
+  }
+}

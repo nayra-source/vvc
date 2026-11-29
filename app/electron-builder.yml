@@ -1,0 +1,129 @@
+appId: com.aryan.vvc
+productName: Viral Video Clipper
+executableName: vvc
+asar: true
+afterPack: ./scripts/afterPack.cjs
+afterSign: ./scripts/afterSign.cjs
+directories:
+  output: release
+  buildResources: ../packaging/icons
+files:
+  - dist/**/*
+  - "!dist/tools/**"
+  - "!**/*.map"
+  - package.json
+
+# ---------------------------------------------------------------------------
+# Extra resources – common to all platforms
+# ---------------------------------------------------------------------------
+extraResources:
+  - from: ../assets/face_detection_yunet_2023mar.onnx
+    to: assets/face_detection_yunet_2023mar.onnx
+  - from: ../THIRD_PARTY_NOTICES.txt
+    to: THIRD_PARTY_NOTICES.txt
+  - from: ../LICENSE.txt
+    to: LICENSE.txt
+
+# ===========================================================================
+# macOS
+# ===========================================================================
+mac:
+  icon: ../packaging/icons/icon.icns
+  category: public.app-category.video
+  identity: null
+  minimumSystemVersion: "14.0"
+  hardenedRuntime: true
+  entitlements: ../build/entitlements.mac.plist
+  entitlementsInherit: ../build/entitlements.mac.plist
+  extendInfo:
+    CFBundleDisplayName: Viral Video Clipper
+  extraResources:
+    - from: ../build/bridge/macos-arm64/vvc-bridge
+      to: vvc-bridge
+      filter:
+        - "**/*"
+    - from: ../build/ffmpeg/macos-arm64
+      to: bin/darwin-arm64
+      filter:
+        - ffmpeg
+        - ffprobe
+    - from: ../packaging/bin/darwin-arm64
+      to: bin/darwin-arm64
+      filter:
+        - deno
+  target:
+    - target: dmg
+      arch:
+        - arm64
+    - target: zip
+      arch:
+        - arm64
+  artifactName: vvc-${version}-macos-${arch}.${ext}
+dmg:
+  title: Viral Video Clipper
+  icon: ../packaging/icons/icon.icns
+  background: ../packaging/icons/dmg-background.png
+  iconSize: 104
+  window:
+    width: 660
+    height: 420
+  contents:
+    - x: 185
+      y: 195
+    - x: 475
+      y: 195
+      type: link
+      path: /Applications
+
+# ===========================================================================
+# Windows
+# ===========================================================================
+win:
+  icon: ../assets/vvc-emblem.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: vvc-${version}-windows-${arch}.${ext}
+  extraResources:
+    - from: ../build/bridge/windows-x64/vvc-bridge
+      to: vvc-bridge
+      filter:
+        - "**/*"
+    - from: ../build/ffmpeg/windows-x64
+      to: bin/win32-x64
+      filter:
+        - ffmpeg.exe
+        - ffprobe.exe
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Viral Video Clipper
+  installerIcon: ../assets/vvc-emblem.ico
+  uninstallerIcon: ../assets/vvc-emblem.ico
+  license: ../LICENSE.txt
+
+# ===========================================================================
+# Linux
+# ===========================================================================
+linux:
+  icon: ../packaging/icons
+  category: AudioVideo
+  target:
+    - target: AppImage
+      arch:
+        - x64
+  artifactName: vvc-${version}-linux-${arch}.${ext}
+  extraResources:
+    - from: ../build/bridge/linux-x64/vvc-bridge
+      to: vvc-bridge
+      filter:
+        - "**/*"
+    - from: ../build/ffmpeg/linux-x64
+      to: bin/linux-x64
+      filter:
+        - ffmpeg
+        - ffprobe

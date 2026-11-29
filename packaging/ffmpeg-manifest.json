@@ -1,0 +1,49 @@
+{
+  "name": "ffmpeg",
+  "version": "9.1",
+  "build_id": "1795207104_9.1",
+  "provider": "Martin Riedl FFmpeg Static Builds (ffmpeg.martin-riedl.de)",
+  "license": "GPL-3.0-or-later",
+  "source_url": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
+  "provider_url": "https://ffmpeg.martin-riedl.de/",
+  "targets": {
+    "darwin-arm64": {
+      "ffmpeg": {
+        "url": "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip",
+        "sha256": "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1",
+        "binary": "ffmpeg"
+      },
+      "ffprobe": {
+        "url": "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffprobe.zip",
+        "sha256": "6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd",
+        "binary": "ffprobe"
+      }
+    },
+    "windows-x64": {
+      "out_dir": "windows-x64",
+      "ffmpeg": {
+        "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-29-12-41/ffmpeg-n9.1-7-gb19b76de55-win64-gpl-9.1.zip",
+        "sha256": "46b093e55b410f03e94479fe810a377a123be5339aa55bd61cf3ba9158972183",
+        "binary": "ffmpeg.exe"
+      },
+      "ffprobe": {
+        "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-29-12-41/ffmpeg-n9.1-7-gb19b76de55-win64-gpl-9.1.zip",
+        "sha256": "46b093e55b410f03e94479fe810a377a123be5339aa55bd61cf3ba9158972183",
+        "binary": "ffprobe.exe"
+      }
+    },
+    "linux-x64": {
+      "out_dir": "linux-x64",
+      "ffmpeg": {
+        "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-29-12-41/ffmpeg-n9.1-7-gb19b76de55-linux64-gpl-9.1.tar.xz",
+        "sha256": "174d3aa86fef2000c7546fca7c6a6d30430c2eba0eaf4cbfa82dc494ce9d7171",
+        "binary": "ffmpeg"
+      },
+      "ffprobe": {
+        "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-29-12-41/ffmpeg-n9.1-7-gb19b76de55-linux64-gpl-9.1.tar.xz",
+        "sha256": "174d3aa86fef2000c7546fca7c6a6d30430c2eba0eaf4cbfa82dc494ce9d7171",
+        "binary": "ffprobe"
+      }
+    }
+  }
+}
