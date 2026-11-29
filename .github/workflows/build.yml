@@ -31,14 +31,27 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y ffmpeg xvfb
 
+      - name: Install FFmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+
+      - name: Install FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y
+          }
+
       - name: Install Python dependencies
         shell: bash
         run: |
           python -m venv .venv
           if [ -f ".venv/Scripts/python.exe" ]; then
             VENV_PY=".venv/Scripts/python.exe"
+            python -c "import os; print(os.path.abspath('.venv/Scripts'))" >> "$GITHUB_PATH"
           else
             VENV_PY=".venv/bin/python"
+            echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
           fi
           echo "VENV_PY=$VENV_PY" >> "$GITHUB_ENV"
           "$VENV_PY" -m pip install -r requirements.txt
