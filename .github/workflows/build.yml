@@ -47,13 +47,14 @@ jobs:
         run: |
           python -m venv .venv
           if [ -f ".venv/Scripts/python.exe" ]; then
-            VENV_PY=".venv/Scripts/python.exe"
+            VENV_PY=$(python -c "import os; print(os.path.abspath('.venv/Scripts/python.exe'))")
             python -c "import os; print(os.path.abspath('.venv/Scripts'))" >> "$GITHUB_PATH"
           else
-            VENV_PY=".venv/bin/python"
+            VENV_PY="$PWD/.venv/bin/python"
             echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
           fi
           echo "VENV_PY=$VENV_PY" >> "$GITHUB_ENV"
+          echo "VVC_PYTHON=$VENV_PY" >> "$GITHUB_ENV"
           "$VENV_PY" -m pip install -r requirements.txt
 
       - name: Cache Deno runtime
@@ -78,6 +79,21 @@ jobs:
           npm run check:contrast
           node dist/tools/palette-audit.js
 
+      - name: Verify Python sidecar & handshake
+        shell: bash
+        run: |
+          PYTHONPATH=. "$VVC_PYTHON" -u bridge/server.py --self-test
+          PYTHONPATH=. "$VVC_PYTHON" -u -c '
+          import json, subprocess, sys
+          p = subprocess.Popen([sys.executable, "-u", "bridge/server.py"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+          out, _ = p.communicate(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "app.init", "params": {"client_version": "ci", "protocol_version": 1}}) + "\n", timeout=30)
+          print("Handshake stdout:", out)
+          assert p.returncode == 0, f"Sidecar exited {p.returncode}"
+          resp = json.loads(out.strip().splitlines()[-1])
+          assert "result" in resp, f"Expected result in {resp}"
+          print("Sidecar handshake OK")
+          '
+
       - name: Run E2E tests (macOS/Windows)
         if: runner.os != 'Linux'
         working-directory: app
@@ -87,6 +103,18 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: app
         run: xvfb-run --auto-servernum npm run test:e2e
+
+      - name: Upload E2E test results & sidecar logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-logs-${{ matrix.os }}
+          if-no-files-found: ignore
+          path: |
+            app/test-results/
+            ~/.config/viral-video-clipper/logs/
+            ~/Library/Logs/viral-video-clipper/
+            ~/AppData/Roaming/viral-video-clipper/logs/
 
       - name: Package unsigned installer
         working-directory: app
