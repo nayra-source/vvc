@@ -68,7 +68,7 @@ COPYLEFT & LEGAL REVIEW NOTICE
    - Inter & JetBrains Mono Fonts: SIL Open Font License 1.1 (see app/assets/fonts/LICENSE-*.txt)
 
 4. Electron & Production Node Dependencies
-   - Electron (^45.5.0) — MIT License (https://github.com/electron/electron)
+   - Electron (^33.4.11) — MIT License (https://github.com/electron/electron)
    - Production npm dependencies: none (all UI code bundled at build time)
 
 5. Frozen Python Runtime Dependencies:
