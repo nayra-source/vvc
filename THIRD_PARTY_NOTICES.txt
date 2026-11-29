@@ -1,0 +1,112 @@
+VIRAL VIDEO CLIPPER — THIRD-PARTY SOFTWARE NOTICES
+===================================================
+
+COPYLEFT & LEGAL REVIEW NOTICE
+------------------------------
+1. FFmpeg (bundled external binary, with libx264): licensed under GPL-3.0-or-later.
+   Invoked as a separate subprocess (not linked into the Electron or Python binaries).
+   Written Source Offer: Complete corresponding machine-readable source code for the
+   bundled FFmpeg build is available from the upstream source archive listed below,
+   or upon written request to the distributor for at least three years from distribution.
+2. mutagen (transitive dependency of yt-dlp[default]): licensed under GPL-2.0-or-later.
+   NOTE FOR LEGAL REVIEW: Viral Video Clipper's main app license (LICENSE.txt) is
+   proprietary freeware; review compatibility of bundling GPL components before public release.
+
+1. FFmpeg & ffprobe 9.1 (build 1795207104_9.1)
+   Provider: Martin Riedl FFmpeg Static Builds (ffmpeg.martin-riedl.de) (https://ffmpeg.martin-riedl.de/)
+   License:  GPL-3.0-or-later
+   Source:   https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+   Build configuration (`ffmpeg -buildconf`):
+     configuration:
+         --prefix=/Volumes/ffmpeg_arm64/out
+         --pkg-config-flags=--static
+         --extra-version='https://www.martin-riedl.de'
+         --enable-gray
+         --enable-libxml2
+         --enable-version3
+         --enable-gpl
+         --enable-openssl
+         --enable-libfreetype
+         --enable-fontconfig
+         --enable-libharfbuzz
+         --enable-libbluray
+         --enable-libsnappy
+         --enable-libsrt
+         --enable-libvmaf
+         --enable-libass
+         --enable-libklvanc
+         --enable-libzimg
+         --enable-libzvbi
+         --enable-libaom
+         --enable-libdav1d
+         --enable-libopenh264
+         --enable-libopenjpeg
+         --enable-librav1e
+         --enable-libsvtav1
+         --enable-libvpx
+         --enable-libvvenc
+         --enable-libwebp
+         --enable-libx264
+         --enable-libx265
+         --enable-libmp3lame
+         --enable-libopus
+         --enable-libvorbis
+         --enable-libtheora
+     
+     Exiting with exit code 0
+
+2. deno 2.9.8
+   License: MIT
+   Source:  https://github.com/denoland/deno/blob/v2.9.8/LICENSE.md
+
+3. Models, Assets & Fonts
+   - Faster-Whisper / Systran Whisper base model: MIT License (https://huggingface.co/Systran/faster-whisper-base)
+   - CTranslate2: MIT License (https://github.com/OpenNMT/CTranslate2)
+   - YuNet Face Detection ONNX (face_detection_yunet_2023mar.onnx): MIT License (https://github.com/opencv/opencv_zoo)
+   - Silero VAD ONNX (bundled with faster-whisper): MIT License
+   - VADER Sentiment Lexicon: MIT License
+   - Inter & JetBrains Mono Fonts: SIL Open Font License 1.1 (see app/assets/fonts/LICENSE-*.txt)
+
+4. Electron & Production Node Dependencies
+   - Electron (^33.4.11) — MIT License (https://github.com/electron/electron)
+   - Production npm dependencies: none (all UI code bundled at build time)
+
+5. Frozen Python Runtime Dependencies:
+   - anyio 4.16.0 — MIT
+   - av 19.0.2 — BSD-3-Clause
+   - brotli 1.2.1 — MIT
+   - certifi 2026.11.20 — MPL-2.0
+   - charset-normalizer 3.5.3 — MIT
+   - click 8.5.1 — BSD-3-Clause
+   - ctranslate2 4.9.1 — MIT
+   - faster-whisper 1.2.1 — MIT
+   - filelock 4.3.2 — MIT
+   - flatbuffers 25.12.19 — Apache 2.0
+   - fsspec 2026.9.0 — BSD-3-Clause
+   - h11 0.16.0 — MIT
+   - hf-xet 1.8.0 — Apache-2.0
+   - httpcore2 2.16.2 — BSD-3-Clause
+   - httpx2 2.16.2 — BSD-3-Clause
+   - huggingface_hub 2.5.0 — Apache-2.0
+   - idna 3.20 — BSD-3-Clause
+   - mutagen 1.48.1 — GPL-2.0-or-later [COPYLEFT]
+   - numpy 2.5.5 — BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0
+   - onnxruntime 1.32.0 — MIT License
+   - opencv-python-headless 4.14.0.94 — Apache 2.0
+   - packaging 26.4 — Apache-2.0 OR BSD-2-Clause
+   - pillow 12.3.0 — MIT-CMU
+   - platformdirs 4.14.9 — MIT
+   - protobuf 7.36.2 — 3-Clause BSD License
+   - pycryptodomex 3.24.2 — BSD, Public Domain
+   - PyYAML 6.0.4 — MIT
+   - requests 2.34.2 — Apache-2.0
+   - scipy 1.18.1 — Copyright (c) 2001-2002 Enthought, Inc. 2003, SciPy Developers.  All rights reserved.   Redistribution and use in source
+   - tokenizers 0.23.3 — See package metadata
+   - tqdm 4.70.1 — MPL-2.0 AND MIT
+   - truststore 0.10.5 — MIT
+   - typing_extensions 4.16.0 — PSF-2.0
+   - urllib3 2.8.0 — MIT
+   - vaderSentiment 3.3.2 — MIT License
+   - websockets 17.4 — BSD-3-Clause
+   - yt-dlp 2026.11.23 — Unlicense
+   - yt-dlp-ejs 0.8.0 — Unlicense AND MIT AND ISC
