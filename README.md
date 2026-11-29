@@ -51,7 +51,7 @@ Pick the path that fits you:
 
 Nothing else to install. FFmpeg, Python, and everything the app needs is built into the installer.
 
-Go to [**Releases**](https://github.com/nayra-source/viral-video-clipper/releases) and download the installer for your system:
+Go to [**Releases**](https://github.com/nayra-source/vvc/tree/main/releases) and download the installer for your system:
 
 | System | Download | Requirements |
 |---|---|---|
