@@ -32,9 +32,16 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg xvfb
 
       - name: Install Python dependencies
+        shell: bash
         run: |
           python -m venv .venv
-          .venv/bin/pip install -r requirements.txt || .venv/Scripts/pip install -r requirements.txt
+          if [ -f ".venv/Scripts/python.exe" ]; then
+            VENV_PY=".venv/Scripts/python.exe"
+          else
+            VENV_PY=".venv/bin/python"
+          fi
+          echo "VENV_PY=$VENV_PY" >> "$GITHUB_ENV"
+          "$VENV_PY" -m pip install -r requirements.txt
 
       - name: Cache Deno runtime
         uses: actions/cache@v4
@@ -43,9 +50,10 @@ jobs:
           key: deno-${{ runner.os }}-${{ hashFiles('packaging/jsruntime-manifest.json') }}
 
       - name: Fetch Deno JS runtime & verify notices
+        shell: bash
         run: |
-          .venv/bin/python tools/fetch_jsruntime.py || .venv/Scripts/python tools/fetch_jsruntime.py
-          .venv/bin/python tools/make_notices.py --check || .venv/Scripts/python tools/make_notices.py --check
+          "$VENV_PY" tools/fetch_jsruntime.py
+          "$VENV_PY" tools/make_notices.py --check
 
       - name: Install Node dependencies & verify
         working-directory: app
@@ -72,7 +80,9 @@ jobs:
         run: npm run package
 
       - name: Audit packaged artifacts
-        run: .venv/bin/python tools/audit_package.py || .venv/Scripts/python tools/audit_package.py
+        shell: bash
+        run: |
+          "$VENV_PY" tools/audit_package.py
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
