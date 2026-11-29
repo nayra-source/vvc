@@ -1,0 +1,6 @@
+-r requirements.txt
+# CUDA 12 runtime dependencies for faster-whisper / ctranslate2 on Windows and Linux (x86_64).
+# ctranslate2 wheels for Linux and Windows require cuBLAS 12 and cuDNN 9 (or 8 depending on release).
+# macOS has no CUDA support (faster-whisper uses CPU int8 on Darwin), so these are excluded on macOS.
+nvidia-cublas-cu12; sys_platform != "darwin"
+nvidia-cudnn-cu12; sys_platform != "darwin"
