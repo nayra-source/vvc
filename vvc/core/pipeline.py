@@ -1,0 +1,362 @@
+from __future__ import annotations
+
+import concurrent.futures
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import numpy as np
+
+from vvc.analysis.audio import analyze_audio, load_wav_mono, temp_wav
+from vvc.analysis.candidates import generate_candidates
+from vvc.analysis.scoring import score_candidates, select_top
+from vvc.analysis.text import OllamaClient
+from vvc.analysis.transcribe import Transcriber, create_transcriber
+from vvc.analysis.visual import analyze_visual
+from vvc.config import PIPELINE_VERSION, VIDEO_EXTS
+from vvc.core.cache import AnalysisCache
+from vvc.core.events import CancelToken, Emitter
+from vvc.hardware import HardwareInfo
+from vvc.media.export import export_clips
+from vvc.media.probe import probe
+from vvc.models import (
+    AnalysisResult,
+    AnalysisSettings,
+    AudioFeatures,
+    ExportResult,
+    ExportSettings,
+    ScoredClip,
+    Transcript,
+    VisualFeatures,
+    VVCError,
+)
+from vvc.platform_utils import AppDirs, assets_dir
+
+
+class AnalysisPipeline:
+    """End-to-end analysis and ranking pipeline orchestrating audio, visual, and text models."""
+
+    def __init__(
+        self,
+        hw: HardwareInfo,
+        settings: AnalysisSettings,
+        dirs: AppDirs,
+        cache: AnalysisCache | None,
+        emit: Emitter,
+        cancel: CancelToken,
+        transcriber: Transcriber | None = None,
+    ) -> None:
+        self.hw = hw
+        self.settings = settings
+        self.dirs = dirs
+        self.cache = cache
+        self.emit = emit
+        self.cancel = cancel
+        self._transcriber = transcriber
+
+    def analyze(self, video_path: Path, force: bool = False) -> AnalysisResult:
+        """Run complete audio, transcript, and visual analysis on a video file with caching."""
+        self.cancel.raise_if_cancelled()
+        resolved_video = video_path.resolve()
+
+        # 1. Validate file existence and format
+        if not resolved_video.is_file():
+            raise VVCError(f"Video file not found:\n{resolved_video}")
+        if resolved_video.suffix.lower() not in VIDEO_EXTS:
+            raise VVCError(f"Unsupported video format: '{resolved_video.suffix}'")
+
+        # 1b. Probe container metadata
+        self.emit.progress("probe", 0.01, f"Probing {resolved_video.name}...")
+        info = probe(self.hw.ffprobe_path, resolved_video)
+        if info.duration < self.settings.min_duration:
+            raise VVCError(
+                f"Video duration ({info.duration:.1f}s) is shorter than minimum clip "
+                f"duration ({self.settings.min_duration:.1f}s)."
+            )
+        self.emit.progress("probe", 0.02, f"Probed: {info.width}x{info.height}, {info.duration:.1f}s")
+
+        # 2. Check cache unless forced
+        if not force and self.cache is not None:
+            cached = self.cache.load(resolved_video, self.settings.whisper_model, self.settings.language)
+            if cached is not None:
+                self.emit.log("Loaded cached analysis")
+                self.emit.progress("cache", 0.90, "Loaded cached analysis")
+                return cached
+
+        # 3. Audio extraction
+        self.cancel.raise_if_cancelled()
+        self.emit.progress("audio_extract", 0.03, "Extracting audio...")
+
+        t_start = time.time()
+        progress_lock = threading.Lock()
+        last_reported_frac = [0.05]
+
+        def _update_combined_progress(stage: str, frac: float, msg: str) -> None:
+            with progress_lock:
+                overall = max(last_reported_frac[0], frac)
+                last_reported_frac[0] = overall
+                eta_s: float | None = None
+                elapsed = time.time() - t_start
+                if overall > 0.05 and overall < 1.0:
+                    eta_s = (elapsed / overall) * (1.0 - overall)
+                self.emit.progress(stage, overall, msg, eta_s=eta_s)
+
+        with temp_wav(self.hw.ffmpeg_path, resolved_video, self.cancel) as wav_path:
+            self.emit.progress("audio_extract", 0.05, "Audio extraction complete")
+            self.cancel.raise_if_cancelled()
+
+            # 4. Concurrently run visual analysis and transcription
+            visual_features: VisualFeatures | None = None
+            transcript: Transcript | None = None
+
+            def _run_visual() -> VisualFeatures:
+                def _on_visual(frac: float, msg: str = "") -> None:
+                    # maps visual 0..1 to overall 0.05..0.85
+                    overall = 0.05 + max(0.0, min(1.0, frac)) * (0.85 - 0.05)
+                    _update_combined_progress("visual", overall, f"Visual: {msg}" if msg else "Visual analysis")
+
+                return analyze_visual(
+                    video=resolved_video,
+                    info=info,
+                    models_dir=self.dirs.models,
+                    assets=assets_dir(),
+                    cancel=self.cancel,
+                    on_progress=_on_visual,
+                    log=self.emit.log_fn(),
+                )
+
+            def _run_transcription() -> Transcript:
+                if wav_path is None or not info.has_audio:
+                    return Transcript(language="", segments=[])
+
+                if self._transcriber is None:
+                    self._transcriber = create_transcriber(
+                        settings=self.settings,
+                        hw=self.hw,
+                        models_dir=self.dirs.models,
+                        log=self.emit.log_fn(),
+                    )
+
+                def _on_transcribe(frac: float, msg: str = "") -> None:
+                    # maps transcribe 0..1 to overall 0.05..0.80
+                    overall = 0.05 + max(0.0, min(1.0, frac)) * (0.80 - 0.05)
+                    _update_combined_progress("transcribe", overall, f"Transcribing: {msg}" if msg else "Transcribing")
+
+                return self._transcriber.transcribe(
+                    wav_path=wav_path,
+                    language=self.settings.language,
+                    cancel=self.cancel,
+                    on_progress=_on_transcribe,
+                )
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+                future_visual = executor.submit(_run_visual)
+                future_transcribe = executor.submit(_run_transcription)
+
+                # Wait for both and propagate exceptions
+                visual_features = future_visual.result()
+                transcript = future_transcribe.result()
+
+            # 5. Audio Features
+            self.cancel.raise_if_cancelled()
+            _update_combined_progress("audio_features", 0.85, "Analyzing audio dynamics...")
+
+            if wav_path is not None and info.has_audio:
+                samples, sr = load_wav_mono(wav_path)
+                audio_features = analyze_audio(samples, sr, hop_s=0.1, cancel=self.cancel)
+            else:
+                audio_features = AudioFeatures(
+                    hop_s=0.1,
+                    duration=info.duration,
+                    rms_db=np.zeros(0, dtype=np.float32),
+                    silent=np.zeros(0, dtype=bool),
+                    spikes=np.zeros(0, dtype=bool),
+                    onset=np.zeros(0, dtype=np.float32),
+                )
+
+            _update_combined_progress("audio_features", 0.90, "Audio analysis complete")
+
+        # 6. Assemble AnalysisResult and save to cache
+        result = AnalysisResult(
+            video=info,
+            transcript=transcript,
+            audio=audio_features,
+            visual=visual_features,
+            whisper_model=self.settings.whisper_model,
+            language_hint=self.settings.language,
+            pipeline_version=PIPELINE_VERSION,
+            created_at=time.time(),
+        )
+
+        if self.cache is not None:
+            try:
+                self.cache.save(result, self.settings.language)
+            except Exception as exc:
+                self.emit.log(f"Warning: Failed to cache analysis result: {exc}", level="warning")
+
+        return result
+
+    def rank(self, result: AnalysisResult) -> list[ScoredClip]:
+        """Rank and score clip candidates from an existing AnalysisResult."""
+        self.cancel.raise_if_cancelled()
+        self.emit.progress("rank", 0.90, "Generating candidate boundaries...")
+
+        # 1. Connect to Ollama LLM if requested
+        llm: OllamaClient | None = None
+        if self.settings.use_llm:
+            client = OllamaClient(
+                url=self.settings.ollama_url,
+                model=self.settings.ollama_model,
+                log=self.emit.log_fn(),
+            )
+            if client.available():
+                llm = client
+            else:
+                self.emit.log(
+                    f"Ollama server not reachable at '{self.settings.ollama_url}'. Falling back to heuristic scoring.",
+                    level="warning",
+                )
+
+        # 2. Candidate generation
+        candidates = generate_candidates(
+            transcript=result.transcript,
+            audio=result.audio,
+            visual=result.visual,
+            duration=result.video.duration,
+            min_len=self.settings.min_duration,
+            max_len=self.settings.max_duration,
+        )
+
+        # 3. Score candidates
+        self.cancel.raise_if_cancelled()
+        scored = score_candidates(
+            candidates=candidates,
+            analysis=result,
+            settings=self.settings,
+            llm=llm,
+            cancel=self.cancel,
+            on_progress=self.emit.stage_progress("rank", 0.90, 0.98),
+            log=self.emit.log_fn(),
+        )
+
+        # 4. Select top non-overlapping clips
+        top_clips = select_top(
+            clips=scored,
+            top_n=self.settings.top_n,
+            min_score=self.settings.min_score,
+        )
+
+        if not top_clips:
+            if result.video.duration < self.settings.min_duration:
+                reason = f"video duration ({result.video.duration:.1f}s) is shorter than min window ({self.settings.min_duration:.1f}s)"
+            elif not candidates:
+                reason = "no valid clip boundaries found within min/max duration"
+            elif result.transcript.is_empty:
+                reason = "no speech found in video"
+            elif scored and all(c.final_score < self.settings.min_score for c in scored):
+                reason = f"all candidate clips scored below minimum threshold ({self.settings.min_score})"
+            else:
+                reason = "no clips met the selection criteria"
+            self.emit.log(f"Zero clips selected: {reason}.", level="info")
+            self.emit.progress("rank", 1.0, "Completed with 0 clips found")
+            return []
+
+        self.emit.progress("rank", 1.0, f"Found {len(top_clips)} viral clip candidate(s)")
+        return top_clips
+
+    def run(self, video_path: Path, force: bool = False) -> tuple[AnalysisResult, list[ScoredClip]]:
+        """Run full analysis followed by candidate ranking."""
+        result = self.analyze(video_path, force=force)
+        clips = self.rank(result)
+        return result, clips
+
+
+def run_export_job(
+    analysis: AnalysisResult,
+    clips: list[ScoredClip],
+    settings: ExportSettings,
+    hw: HardwareInfo,
+    emit: Emitter,
+    cancel: CancelToken,
+) -> list[ExportResult]:
+    """Export approved clips using media export engine."""
+    approved_clips = [c for c in clips if c.approved]
+    if not approved_clips:
+        emit.log("No approved clips to export.")
+        return []
+
+    return export_clips(
+        video=analysis.video,
+        clips=approved_clips,
+        settings=settings,
+        transcript=analysis.transcript,
+        visual=analysis.visual,
+        hw=hw,
+        emit=emit,
+        cancel=cancel,
+    )
+
+
+def make_analysis_task(
+    video_path: Path,
+    settings: AnalysisSettings,
+    hw: HardwareInfo,
+    dirs: AppDirs,
+    cache: AnalysisCache | None,
+    force: bool = False,
+) -> Callable[[CancelToken, Emitter], tuple[AnalysisResult, list[ScoredClip]]]:
+    """Factory creating an executable task for background analysis and ranking."""
+    def task(cancel: CancelToken, emit: Emitter) -> tuple[AnalysisResult, list[ScoredClip]]:
+        pipeline = AnalysisPipeline(
+            hw=hw,
+            settings=settings,
+            dirs=dirs,
+            cache=cache,
+            emit=emit,
+            cancel=cancel,
+        )
+        return pipeline.run(video_path, force=force)
+
+    return task
+
+
+def make_rank_task(
+    result: AnalysisResult,
+    settings: AnalysisSettings,
+    hw: HardwareInfo,
+    dirs: AppDirs,
+) -> Callable[[CancelToken, Emitter], list[ScoredClip]]:
+    """Factory creating an executable task for re-ranking an existing AnalysisResult."""
+    def task(cancel: CancelToken, emit: Emitter) -> list[ScoredClip]:
+        pipeline = AnalysisPipeline(
+            hw=hw,
+            settings=settings,
+            dirs=dirs,
+            cache=None,
+            emit=emit,
+            cancel=cancel,
+        )
+        return pipeline.rank(result)
+
+    return task
+
+
+def make_export_task(
+    analysis: AnalysisResult,
+    clips: list[ScoredClip],
+    settings: ExportSettings,
+    hw: HardwareInfo,
+) -> Callable[[CancelToken, Emitter], list[ExportResult]]:
+    """Factory creating an executable task for batch exporting approved clips."""
+    def task(cancel: CancelToken, emit: Emitter) -> list[ExportResult]:
+        return run_export_job(
+            analysis=analysis,
+            clips=clips,
+            settings=settings,
+            hw=hw,
+            emit=emit,
+            cancel=cancel,
+        )
+
+    return task
