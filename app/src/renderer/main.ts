@@ -142,7 +142,7 @@ async function bootstrap(): Promise<void> {
 
     <footer class="statusbar">
       <div class="statusbar-left">
-        <span class="chip" id="chip-hw-encoder">Checking Hardware…</span>
+        <span class="chip" id="chip-hw-encoder" data-state="checking">Checking system…</span>
         <span class="chip" id="chip-hw-whisper">Whisper · Pending</span>
       </div>
       <div class="statusbar-progress" id="statusbar-progress" aria-live="polite">
@@ -247,6 +247,7 @@ async function bootstrap(): Promise<void> {
     const encChip = root.querySelector<HTMLElement>('#chip-hw-encoder')!;
     encChip.textContent = hwBadge.label;
     encChip.className = `chip chip--${hwBadge.kind}`;
+    encChip.dataset.state = (state.hardware !== null || !state.toolsOk) ? 'ready' : 'checking';
 
     const whBadge = selectWhisperBadge(state);
     const whChip = root.querySelector<HTMLElement>('#chip-hw-whisper')!;

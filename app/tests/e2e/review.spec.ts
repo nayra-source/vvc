@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { makeCleanEnv } from './env';
+import { makeCleanEnv, waitForBridgeReady } from './env';
 
 test('Phase 5: Review studio 100 clips, scroll, trim [/], approve A, playback, overlays, transcript seek, search guard', async () => {
   const appDir = path.resolve(__dirname, '..', '..');
@@ -25,7 +25,7 @@ test('Phase 5: Review studio 100 clips, scroll, trim [/], approve A, playback, o
 
   const page = await electronApp.firstWindow();
   await page.setViewportSize({ width: 1280, height: 820 });
-  await expect(page.locator('#chip-hw-encoder')).not.toHaveText('Checking Hardware…', { timeout: 20_000 });
+  await waitForBridgeReady(page);
 
   await page.locator('#src-path-input').fill(videoPath);
   await page.locator('button', { hasText: 'Load' }).click();

@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { makeCleanEnv } from './env';
+import { makeCleanEnv, waitForBridgeReady } from './env';
 import { auditCssContent } from '../../tools/palette-audit';
 
 test('R2-P1: R1-R7 and R19 global fixes', async () => {
@@ -30,7 +30,7 @@ test('R2-P1: R1-R7 and R19 global fixes', async () => {
 
   try {
     const page = await electronApp.firstWindow();
-    await expect(page.locator('#chip-hw-encoder')).not.toHaveText('Checking Hardware…', { timeout: 20_000 });
+    await waitForBridgeReady(page);
 
     await page.locator('#src-path-input').fill(videoPath);
     await page.locator('button', { hasText: 'Load' }).click();

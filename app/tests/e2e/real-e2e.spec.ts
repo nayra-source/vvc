@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { makeCleanEnv } from './env';
+import { makeCleanEnv, waitForBridgeReady } from './env';
 
 function probeMedia(filePath: string): { width: number; height: number; hasAudio: boolean } {
   const out = execSync(
@@ -38,7 +38,7 @@ test('Stage 2: Non-injected 3-min 1080p E2E (analyze -> approve 3 -> export 9:16
 
   const page = await electronApp.firstWindow();
   await page.setViewportSize({ width: 1280, height: 820 });
-  await expect(page.locator('#chip-hw-encoder')).not.toHaveText('Checking Hardware…', { timeout: 20_000 });
+  await waitForBridgeReady(page);
 
   let peakRendererRssMb = 0;
   let peakSidecarRssMb = 0;

@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { makeCleanEnv } from './env';
+import { makeCleanEnv, waitForBridgeReady } from './env';
 
 test('Phase 3: Source probe, Analyze run, single progressbar, cancel, cache, re-rank, scroll at 1040x680', async () => {
   const appDir = path.resolve(__dirname, '..', '..');
@@ -27,7 +27,7 @@ test('Phase 3: Source probe, Analyze run, single progressbar, cancel, cache, re-
 
   const page = await electronApp.firstWindow();
   await page.setViewportSize({ width: 1040, height: 680 });
-  await expect(page.locator('#chip-hw-encoder')).not.toHaveText('Checking Hardware…', { timeout: 20_000 });
+  await waitForBridgeReady(page);
 
   // Ensure settings.analysis.language is null ("auto") for this test
   await page.evaluate(async () => {
@@ -40,7 +40,7 @@ test('Phase 3: Source probe, Analyze run, single progressbar, cancel, cache, re-
     await api.bridgeCall('settings.set', { settings: { ...s, analysis } });
   });
   await page.reload();
-  await expect(page.locator('#chip-hw-encoder')).not.toHaveText('Checking Hardware…', { timeout: 20_000 });
+  await waitForBridgeReady(page);
 
   // 1. Source: load 20s video
   await page.locator('#src-path-input').fill(videoPath);

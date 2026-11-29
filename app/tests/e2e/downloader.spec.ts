@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { makeCleanEnv } from './env';
+import { makeCleanEnv, waitForBridgeReady } from './env';
 
 test('Downloader E2E & Chain: Paste link, offline reselect, preflight, download+analyze chain, cancel, history, settings, 0 renderer requests', async () => {
   const appDir = path.resolve(__dirname, '..', '..');
@@ -72,7 +72,7 @@ test('Downloader E2E & Chain: Paste link, offline reselect, preflight, download+
     });
 
     await page.setViewportSize({ width: 1040, height: 680 });
-    await expect(page.locator('#chip-hw-encoder')).not.toHaveText('Checking Hardware…', { timeout: 20_000 });
+    await waitForBridgeReady(page);
 
     // Configure fast deterministic analysis settings and reset downloader prefs
     await page.evaluate(async () => {
@@ -92,7 +92,7 @@ test('Downloader E2E & Chain: Paste link, offline reselect, preflight, download+
       await api.bridgeCall('settings.set', { settings: { ...s, analysis } });
     });
     await page.reload();
-    await expect(page.locator('#chip-hw-encoder')).not.toHaveText('Checking Hardware…', { timeout: 20_000 });
+    await waitForBridgeReady(page);
 
     // Switch to Paste link mode
     await page.locator('#src-mode-switch button', { hasText: 'Paste link' }).click();

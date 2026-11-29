@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { makeCleanEnv } from './env';
+import { makeCleanEnv, waitForBridgeReady } from './env';
 
 test('Phase 7: Hardening — unicode/spaces, no-audio/odd-size, sidecar crash recovery, 2h RSS, Setup modal, resize storm', async () => {
   const appDir = path.resolve(__dirname, '..', '..');
@@ -29,7 +29,7 @@ test('Phase 7: Hardening — unicode/spaces, no-audio/odd-size, sidecar crash re
 
   const page = await electronApp.firstWindow();
   await page.setViewportSize({ width: 1280, height: 820 });
-  await expect(page.locator('#chip-hw-encoder')).not.toHaveText('Checking Hardware…', { timeout: 20_000 });
+  await waitForBridgeReady(page);
 
   // 1. Unicode + spaces + long filename + middle ellipsis
   await page.locator('#src-path-input').fill(unicodePath);

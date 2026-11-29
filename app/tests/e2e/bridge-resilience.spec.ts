@@ -3,7 +3,7 @@ import { execSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { makeCleanEnv } from './env';
+import { makeCleanEnv, waitForBridgeReady } from './env';
 
 test('Stage 3: Bridge resilience (bad Python, rapid kill/restart, packaged app independence)', async () => {
   const appDir = path.resolve(__dirname, '..', '..');
@@ -34,7 +34,7 @@ test('Stage 3: Bridge resilience (bad Python, rapid kill/restart, packaged app i
     env: makeCleanEnv(),
   });
   const page = await goodApp.firstWindow();
-  await expect(page.locator('#chip-hw-encoder')).not.toHaveText('Checking Hardware…', { timeout: 20_000 });
+  await waitForBridgeReady(page);
 
   for (let i = 0; i < 3; i++) {
     const pid = await page.evaluate(async () => {

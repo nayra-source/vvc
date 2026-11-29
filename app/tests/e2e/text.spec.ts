@@ -1,7 +1,7 @@
 import { test, expect, _electron as electron } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { makeCleanEnv } from './env';
+import { makeCleanEnv, waitForBridgeReady } from './env';
 
 test('Phase 2 text: no clipped text, medium visible, auto selected, middle-ellipsis _01.mov', async () => {
   const appDir = path.resolve(__dirname, '..', '..');
@@ -15,7 +15,7 @@ test('Phase 2 text: no clipped text, medium visible, auto selected, middle-ellip
   });
 
   const page = await electronApp.firstWindow();
-  await expect(page.locator('#chip-hw-encoder')).not.toHaveText('Checking Hardware…', { timeout: 20_000 });
+  await waitForBridgeReady(page);
   await page.evaluate(() => {
     window.location.hash = '#/kitchen-sink';
   });

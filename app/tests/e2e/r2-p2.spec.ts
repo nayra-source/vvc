@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { makeCleanEnv } from './env';
+import { makeCleanEnv, waitForBridgeReady } from './env';
 
 test('R2-P2: Output folder, naming, conflicts, preview, and queue context menu', async () => {
   const appDir = path.resolve(__dirname, '..', '..');
@@ -32,7 +32,7 @@ test('R2-P2: Output folder, naming, conflicts, preview, and queue context menu',
 
   try {
     const page = await electronApp.firstWindow();
-    await expect(page.locator('#chip-hw-encoder')).not.toHaveText('Checking Hardware…', { timeout: 20_000 });
+    await waitForBridgeReady(page);
 
     // Load video -> output folder must remain empty (R8)
     await page.locator('#src-path-input').fill(videoPath);

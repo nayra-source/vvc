@@ -2,7 +2,7 @@ import { test, expect, _electron as electron } from '@playwright/test';
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { makeCleanEnv } from './env';
+import { makeCleanEnv, waitForBridgeReady } from './env';
 
 test('Phase 1 boot: handshake, hardware chips, CSP, reconnect, clean exit', async () => {
   const appDir = path.resolve(__dirname, '..', '..');
@@ -45,13 +45,13 @@ test('Phase 1 boot: handshake, hardware chips, CSP, reconnect, clean exit', asyn
   });
 
   // 1. Wait for bridge handshake & real hardware chips
+  await waitForBridgeReady(page);
   const hwChip = page.locator('#chip-hw-encoder');
-  await expect(hwChip).not.toHaveText('Checking Hardware…', { timeout: 20_000 });
   const hwText = await hwChip.innerText();
-  expect(hwText).toMatch(/^(Encode · |GPU · |CPU · |Tools Missing)/);
+  expect(hwText).toMatch(/^(Fast Export · GPU|Standard Export · CPU|Setup Needed|Encode · |GPU · |CPU · |Tools Missing)/);
 
   const whisperChip = page.locator('#chip-hw-whisper');
-  await expect(whisperChip).toContainText('Whisper');
+  await expect(whisperChip).toHaveText(/Whisper|Speech AI/);
 
   // 2. Capture screenshot
   await page.screenshot({ path: screenshotPath });

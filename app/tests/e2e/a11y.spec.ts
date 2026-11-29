@@ -1,6 +1,6 @@
 import { test, expect, _electron as electron } from '@playwright/test';
 import path from 'node:path';
-import { makeCleanEnv } from './env';
+import { makeCleanEnv, waitForBridgeReady } from './env';
 
 test('Phase 2 a11y: accessible names, logical Tab order, visible focus ring', async () => {
   const appDir = path.resolve(__dirname, '..', '..');
@@ -12,7 +12,7 @@ test('Phase 2 a11y: accessible names, logical Tab order, visible focus ring', as
   });
 
   const page = await electronApp.firstWindow();
-  await expect(page.locator('#chip-hw-encoder')).not.toHaveText('Checking Hardware…', { timeout: 20_000 });
+  await waitForBridgeReady(page);
   await page.evaluate(() => {
     window.location.hash = '#/kitchen-sink';
   });

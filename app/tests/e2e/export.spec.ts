@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { makeCleanEnv } from './env';
+import { makeCleanEnv, waitForBridgeReady } from './env';
 
 test('Phase 4: Export preview, aspect/fit/face-aware, .mp4 9:16 crop & .mov blur export, ffprobe & no black box', async () => {
   const appDir = path.resolve(__dirname, '..', '..');
@@ -28,7 +28,7 @@ test('Phase 4: Export preview, aspect/fit/face-aware, .mp4 9:16 crop & .mov blur
 
   const page = await electronApp.firstWindow();
   await page.setViewportSize({ width: 1280, height: 820 });
-  await expect(page.locator('#chip-hw-encoder')).not.toHaveText('Checking Hardware…', { timeout: 20_000 });
+  await waitForBridgeReady(page);
 
   // Probe & run analysis
   await page.locator('#src-path-input').fill(videoPath);

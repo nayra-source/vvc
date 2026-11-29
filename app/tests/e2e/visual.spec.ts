@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { makeCleanEnv } from './env';
+import { makeCleanEnv, waitForBridgeReady } from './env';
 
 test('Stage 2: Visual regression baselines at 1440x900 and 1040x680', async () => {
   const appDir = path.resolve(__dirname, '..', '..');
@@ -23,7 +23,7 @@ test('Stage 2: Visual regression baselines at 1440x900 and 1040x680', async () =
   });
 
   const page = await electronApp.firstWindow();
-  await expect(page.locator('#chip-hw-encoder')).not.toHaveText('Checking Hardware…', { timeout: 20_000 });
+  await waitForBridgeReady(page);
 
   await page.evaluate(async (dir: string) => {
     const api = (window as unknown as {
