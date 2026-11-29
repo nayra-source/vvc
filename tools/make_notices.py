@@ -1,68 +1,32 @@
 #!/usr/bin/env python3
-"""Generate THIRD_PARTY_NOTICES.txt and LICENSE.txt for Viral Video Clipper macOS arm64."""
+"""Generate deterministic, cross-platform THIRD_PARTY_NOTICES.txt and LICENSE.txt."""
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import shutil
-import subprocess
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 JS_MANIFEST = ROOT / "packaging" / "jsruntime-manifest.json"
 FF_MANIFEST = ROOT / "packaging" / "ffmpeg-manifest.json"
-FFMPEG_BIN = ROOT / "build" / "ffmpeg" / "macos-arm64" / "ffmpeg"
-FREEZE_PY = ROOT / "build" / "venv-freeze-arm64" / "bin" / "python"
+REQUIREMENTS_TXT = ROOT / "requirements.txt"
 APP_PKG_JSON = ROOT / "app" / "package.json"
 OUT_NOTICES = ROOT / "THIRD_PARTY_NOTICES.txt"
 OUT_LICENSE = ROOT / "LICENSE.txt"
 
-BUILD_ONLY_PY = {
-    "altgraph",
-    "customtkinter",
-    "darkdetect",
-    "macholib",
-    "pip",
-    "pyinstaller",
-    "pyinstaller-hooks-contrib",
-    "pyright",
-    "ruff",
-    "setuptools",
-}
 
-
-def _collect_python_packages() -> list[tuple[str, str, str]]:
-    py = FREEZE_PY if FREEZE_PY.is_file() else Path(sys.executable)
-    script = "\n".join([
-        "import importlib.metadata as m, json",
-        "rows = []",
-        "for d in sorted(m.distributions(), key=lambda x: (x.metadata.get('Name') or '').lower()):",
-        "    name = d.metadata.get('Name') or ''",
-        "    ver = d.metadata.get('Version') or ''",
-        "    lic = d.metadata.get('License-Expression') or d.metadata.get('License') or 'See package metadata'",
-        "    lic = ' '.join(str(lic).splitlines())[:120]",
-        "    rows.append([name, ver, lic])",
-        "print(json.dumps(rows))",
-    ])
-    out = subprocess.check_output([str(py), "-c", script], text=True)
-    rows = json.loads(out)
-    seen: set[str] = set()
-    filtered: list[tuple[str, str, str]] = []
-    for name, ver, lic in rows:
-        key = name.lower()
-        if key in BUILD_ONLY_PY or key in seen:
+def _collect_declared_python_deps() -> list[str]:
+    if not REQUIREMENTS_TXT.is_file():
+        return []
+    deps: list[str] = []
+    for raw in REQUIREMENTS_TXT.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
             continue
-        seen.add(key)
-        filtered.append((name, ver, lic))
-    return filtered
-
-
-def _ffmpeg_buildconf() -> str:
-    if not FFMPEG_BIN.is_file():
-        return "(FFmpeg binary not yet fetched; run tools/fetch_ffmpeg.py)"
-    res = subprocess.run([str(FFMPEG_BIN), "-buildconf"], capture_output=True, text=True, check=False)
-    return (res.stdout or res.stderr or "").strip()
+        deps.append(line)
+    return sorted(deps, key=str.lower)
 
 
 def build_notices() -> str:
@@ -85,16 +49,15 @@ def build_notices() -> str:
 
     if FF_MANIFEST.is_file():
         ff = json.loads(FF_MANIFEST.read_text(encoding="utf-8"))
+        targets = ", ".join(sorted(ff.get("targets", {}).keys()))
         lines += [
             f"1. FFmpeg & ffprobe {ff.get('version', '')} (build {ff.get('build_id', '')})",
             f"   Provider: {ff.get('provider', '')} ({ff.get('provider_url', '')})",
             f"   License:  {ff.get('license', 'GPL-3.0-or-later')}",
             f"   Source:   {ff.get('source_url', '')}",
-            "   Build configuration (`ffmpeg -buildconf`):",
+            f"   Targets:  {targets}",
+            "",
         ]
-        for b_line in _ffmpeg_buildconf().splitlines():
-            lines.append(f"     {b_line}")
-        lines.append("")
 
     if JS_MANIFEST.is_file():
         m = json.loads(JS_MANIFEST.read_text(encoding="utf-8"))
@@ -128,10 +91,10 @@ def build_notices() -> str:
             lines.append("   - Production npm dependencies: none (all UI code bundled at build time)")
     lines.append("")
 
-    lines.append("5. Frozen Python Runtime Dependencies:")
-    for name, ver, lic in _collect_python_packages():
-        flag = " [COPYLEFT]" if "GPL" in lic.upper() and "LGPL" not in lic.upper() else ""
-        lines.append(f"   - {name} {ver} — {lic}{flag}")
+    lines.append("5. Python Runtime Dependencies (from requirements.txt):")
+    for dep in _collect_declared_python_deps():
+        lines.append(f"   - {dep}")
+    lines.append("   - Note: yt-dlp[default] includes mutagen (GPL-2.0-or-later) [COPYLEFT]")
 
     lines.append("")
     return "\n".join(lines)
@@ -143,13 +106,25 @@ def main() -> int:
     args = parser.parse_args()
     content = build_notices()
     if args.check:
-        if not OUT_NOTICES.is_file() or OUT_NOTICES.read_text(encoding="utf-8") != content:
+        if not OUT_NOTICES.is_file():
+            print("THIRD_PARTY_NOTICES.txt is missing. Run tools/make_notices.py.")
+            return 1
+        existing = OUT_NOTICES.read_text(encoding="utf-8").replace("\r\n", "\n")
+        if existing != content:
             print("THIRD_PARTY_NOTICES.txt is out of date. Run tools/make_notices.py.")
+            diff = difflib.unified_diff(
+                existing.splitlines(keepends=True),
+                content.splitlines(keepends=True),
+                fromfile="THIRD_PARTY_NOTICES.txt (current)",
+                tofile="THIRD_PARTY_NOTICES.txt (expected)",
+            )
+            print("".join(diff))
             return 1
         print("THIRD_PARTY_NOTICES.txt is up to date.")
         return 0
 
-    OUT_NOTICES.write_text(content, encoding="utf-8")
+    with OUT_NOTICES.open("w", encoding="utf-8", newline="\n") as fh:
+        fh.write(content)
     lic_src = ROOT / "LICENSE"
     if lic_src.is_file():
         shutil.copyfile(lic_src, OUT_LICENSE)
