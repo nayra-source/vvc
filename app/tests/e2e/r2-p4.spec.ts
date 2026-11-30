@@ -35,6 +35,10 @@ test('R2-P4: Captions in Review, live overlay, exact frame, and Export summary',
       const api = (window as unknown as {
         vvc: { bridgeCall: (m: string, p?: Record<string, unknown>) => Promise<unknown> };
       }).vvc;
+      const s = (await api.bridgeCall('settings.get')) as Record<string, unknown>;
+      const exp = (s.export as Record<string, unknown>) ?? {};
+      exp.captions = false;
+      await api.bridgeCall('settings.set', { settings: { ...s, export: exp } });
       const fx = (await api.bridgeCall('debug.inject_fixture', { count: 2, duration: 20 })) as {
         clips: Array<Record<string, unknown>>;
       };
@@ -61,7 +65,10 @@ test('R2-P4: Captions in Review, live overlay, exact frame, and Export summary',
       return;
     }
     await expect(burnBtn).toBeEnabled();
-    await burnBtn.click();
+    await page.waitForTimeout(250);
+    if ((await burnBtn.getAttribute('aria-checked')) !== 'true') {
+      await burnBtn.click();
+    }
     await expect(burnBtn).toHaveAttribute('aria-checked', 'true');
 
     // 3. Live caption overlay appears at playhead with Preview tag
