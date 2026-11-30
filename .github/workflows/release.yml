@@ -115,14 +115,14 @@ jobs:
       - name: Stage backend binary
         shell: bash
         run: |
-          mkdir -p build/bridge/${{ matrix.platform }}
-          cp -r build/nuitka/server.dist/* build/bridge/${{ matrix.platform }}/
-          # Nuitka names it server(.exe); rename to vvc-bridge
-          if [ -f "build/bridge/${{ matrix.platform }}/server" ]; then
-            mv "build/bridge/${{ matrix.platform }}/server" "build/bridge/${{ matrix.platform }}/vvc-bridge"
+          mkdir -p build/bridge/${{ matrix.platform }}/vvc-bridge
+          cp -r build/nuitka/server.dist/* build/bridge/${{ matrix.platform }}/vvc-bridge/
+          # Nuitka names it server(.exe) if --output-filename is ignored; normalize to vvc-bridge(.exe)
+          if [ -f "build/bridge/${{ matrix.platform }}/vvc-bridge/server" ]; then
+            mv "build/bridge/${{ matrix.platform }}/vvc-bridge/server" "build/bridge/${{ matrix.platform }}/vvc-bridge/vvc-bridge"
           fi
-          if [ -f "build/bridge/${{ matrix.platform }}/server.exe" ]; then
-            mv "build/bridge/${{ matrix.platform }}/server.exe" "build/bridge/${{ matrix.platform }}/vvc-bridge.exe"
+          if [ -f "build/bridge/${{ matrix.platform }}/vvc-bridge/server.exe" ]; then
+            mv "build/bridge/${{ matrix.platform }}/vvc-bridge/server.exe" "build/bridge/${{ matrix.platform }}/vvc-bridge/vvc-bridge.exe"
           fi
 
       - name: Upload backend artifact
@@ -217,7 +217,7 @@ jobs:
       - name: Make binaries executable (Unix)
         if: runner.os != 'Windows'
         run: |
-          chmod +x build/bridge/${{ matrix.platform }}/vvc-bridge || true
+          chmod +x build/bridge/${{ matrix.platform }}/vvc-bridge/vvc-bridge || true
           chmod +x build/ffmpeg/${{ matrix.platform }}/ffmpeg || true
           chmod +x build/ffmpeg/${{ matrix.platform }}/ffprobe || true
 
