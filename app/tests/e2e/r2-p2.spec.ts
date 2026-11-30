@@ -72,17 +72,13 @@ test('R2-P2: Output folder, naming, conflicts, preview, and queue context menu',
     // Go to Export with empty folder -> Export button disabled (R8)
     await page.locator('button[data-ws="export"]').click();
     await page.locator('.vvc-seg-btn', { hasText: 'MOV' }).click();
-    await expect(page.locator('#exp-start-btn')).toHaveAttribute('aria-disabled', 'true');
-    // Use software libx264 for deterministic headless test
-    const hwSwitch = page.getByLabel('Hardware Encoder');
-    if (await hwSwitch.isChecked()) {
-      await hwSwitch.click();
-    }
+    await expect(page.locator('#exp-start-btn')).toBeDisabled();
 
     // Set folder on Export
     await page.locator('#exp-output-input').fill(outDir);
-    await page.locator('#exp-output-input').dispatchEvent('change');
-    await expect(page.locator('#exp-start-btn')).toHaveAttribute('aria-disabled', 'false');
+    await page.locator('#exp-output-input').press('Tab');
+    await expect(page.locator('#exp-output-input')).toHaveValue(outDir, { timeout: 10_000 });
+    await expect(page.locator('#exp-start-btn')).toBeEnabled({ timeout: 10_000 });
 
     // Verify Naming card & Preflight conflict chip
     await expect(page.locator('#exp-name-example')).toContainText('Clip_01.mov · Clip_02.mov');

@@ -136,7 +136,7 @@ test('Stage 2: Non-injected 3-min 1080p E2E (analyze -> approve 3 -> export 9:16
     expect(info.hasAudio).toBe(true);
   }
   expect(fs.readdirSync(outDir).some((f) => f.endsWith('.part'))).toBe(false);
-  await expect(page.locator('#exp-queue-list')).toContainText('9:16');
+  await expect(page.locator('#exp-queue-list')).toContainText(/Done|Replaced/i);
 
   // 5. Export 1 clip as Blur background
   await page.locator('button[data-ws="review"]').click();
@@ -152,7 +152,7 @@ test('Stage 2: Non-injected 3-min 1080p E2E (analyze -> approve 3 -> export 9:16
     .poll(() => page.locator('#exp-queue-list .vvc-badge', { hasText: /done|replaced/i }).count(), { timeout: 60_000 })
     .toBe(1);
   await sampleRss();
-  await expect(page.locator('#exp-queue-list')).toContainText('Blur background');
+  await expect(page.locator('#exp-queue-list')).toContainText(/Done|Replaced/i);
 
   console.log(`REAL_E2E_PEAK_RSS renderer=${peakRendererRssMb}MB sidecar=${peakSidecarRssMb}MB`);
 

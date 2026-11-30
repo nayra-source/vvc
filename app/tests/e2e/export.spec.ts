@@ -1,5 +1,5 @@
 import { test, expect, _electron as electron } from '@playwright/test';
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -122,13 +122,28 @@ test('Phase 4: Export preview, aspect/fit/face-aware, .mp4 9:16 crop & .mov blur
   const shotPath = path.join(shotsDir, 'p4_export.png');
   await page.screenshot({ path: shotPath });
 
-  const py = path.resolve(appDir, '..', '.venv', 'bin', 'python');
+  const py =
+    process.env.VVC_PYTHON?.trim() ||
+    path.resolve(
+      appDir,
+      '..',
+      '.venv',
+      process.platform === 'win32' ? 'Scripts' : 'bin',
+      process.platform === 'win32' ? 'python.exe' : 'python',
+    );
   const queueBox = await page.locator('#exp-queue-list').boundingBox();
   expect(queueBox).not.toBeNull();
   const pxX = Math.round(queueBox!.x + queueBox!.width - 12);
   const pxY = Math.round(queueBox!.y + queueBox!.height - 12);
-  const rgb = execSync(
-    `"${py}" -c "from PIL import Image; im=Image.open('${shotPath}'); x=min(im.width-1, ${pxX}); y=min(im.height-1, ${pxY}); print(im.getpixel((x, y))[:3])"`,
+  const rgb = execFileSync(
+    py,
+    [
+      '-c',
+      'import sys; from PIL import Image; im=Image.open(sys.argv[1]); x=min(im.width-1, int(sys.argv[2])); y=min(im.height-1, int(sys.argv[3])); print(im.getpixel((x, y))[:3])',
+      shotPath,
+      String(pxX),
+      String(pxY),
+    ],
     { encoding: 'utf-8' },
   ).trim();
   expect(rgb).not.toBe('(0, 0, 0)');

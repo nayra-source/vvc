@@ -1,5 +1,5 @@
 import { test, expect, _electron as electron } from '@playwright/test';
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,14 +10,25 @@ test('Phase 7: Hardening — unicode/spaces, no-audio/odd-size, sidecar crash re
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vvc_p7_'));
 
   const unicodePath = path.join(tmpDir, 'Viral Clip 测试 — very_long_filename_with_spaces_and_unicode_01.mp4');
-  execSync(
-    `ffmpeg -y -f lavfi -i testsrc2=size=640x360:rate=30:duration=6 -f lavfi -i sine=frequency=440:duration=6 -c:v libx264 -preset ultrafast -c:a aac "${unicodePath}"`,
+  execFileSync(
+    'ffmpeg',
+    [
+      '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=6',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=6',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac',
+      unicodePath,
+    ],
     { stdio: 'ignore' },
   );
 
   const oddNoAudioPath = path.join(tmpDir, 'odd_no_audio_641x361.mp4');
-  execSync(
-    `ffmpeg -y -f lavfi -i testsrc2=size=642x362:rate=30:duration=4 -vf "crop=640:360:0:0" -an -c:v libx264 -preset ultrafast "${oddNoAudioPath}"`,
+  execFileSync(
+    'ffmpeg',
+    [
+      '-y', '-f', 'lavfi', '-i', 'testsrc2=size=642x362:rate=30:duration=4',
+      '-vf', 'crop=640:360:0:0', '-an', '-c:v', 'libx264', '-preset', 'ultrafast',
+      oddNoAudioPath,
+    ],
     { stdio: 'ignore' },
   );
 

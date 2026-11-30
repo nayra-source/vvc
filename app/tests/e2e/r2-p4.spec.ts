@@ -55,9 +55,14 @@ test('R2-P4: Captions in Review, live overlay, exact frame, and Export summary',
 
     // 2. Opens Review -> Captions tab
     await expect(page.locator('#rev-cap-burn-switch')).toBeVisible({ timeout: 5_000 });
-    await expect(page.locator('#rev-cap-burn-switch button[role="switch"]')).toBeEnabled();
-    await page.locator('#rev-cap-burn-switch button[role="switch"]').click();
-    await expect(page.locator('#rev-cap-burn-switch button[role="switch"]')).toHaveAttribute('aria-checked', 'true');
+    const burnBtn = page.locator('#rev-cap-burn-switch button[role="switch"]');
+    if (await burnBtn.isDisabled()) {
+      await expect(page.getByText('Unavailable: FFmpeg lacks libass')).toBeVisible();
+      return;
+    }
+    await expect(burnBtn).toBeEnabled();
+    await burnBtn.click();
+    await expect(burnBtn).toHaveAttribute('aria-checked', 'true');
 
     // 3. Live caption overlay appears at playhead with Preview tag
     await page.waitForTimeout(400);

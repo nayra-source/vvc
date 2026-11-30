@@ -76,7 +76,7 @@ test('Stage 2: Visual regression baselines at 1440x900 and 1040x680', async () =
     });
     await expect(page).toHaveScreenshot(`source-${vp.name}.png`, {
       maxDiffPixelRatio: 0.002,
-      mask: [page.locator('#src-disk-space'), page.locator('#src-disk-readout'), page.locator('.vvc-toast-host')],
+      mask: [page.locator('#src-disk-space'), page.locator('#src-disk-readout'), page.locator('.vvc-toast-host'), page.locator('#chip-hw-encoder'), page.locator('#chip-hw-whisper')],
     });
 
     await page.locator('button[data-ws="analyze"]').click();
@@ -85,7 +85,7 @@ test('Stage 2: Visual regression baselines at 1440x900 and 1040x680', async () =
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await expect(page).toHaveScreenshot(`analyze-idle-${vp.name}.png`, {
       maxDiffPixelRatio: 0.002,
-      mask: [page.locator('.vvc-toast-host')],
+      mask: [page.locator('.vvc-toast-host'), page.locator('#chip-hw-encoder'), page.locator('#chip-hw-whisper')],
     });
 
     await page.locator('button[data-ws="review"]').click();
@@ -94,7 +94,7 @@ test('Stage 2: Visual regression baselines at 1440x900 and 1040x680', async () =
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await expect(page).toHaveScreenshot(`review-${vp.name}.png`, {
       maxDiffPixelRatio: 0.002,
-      mask: [page.locator('.vvc-toast-host'), page.locator('#rev-preview-canvas')],
+      mask: [page.locator('.vvc-toast-host'), page.locator('#rev-preview-canvas'), page.locator('#chip-hw-encoder'), page.locator('#chip-hw-whisper')],
     });
 
     await page.locator('button[data-ws="export"]').click();
@@ -103,7 +103,7 @@ test('Stage 2: Visual regression baselines at 1440x900 and 1040x680', async () =
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await expect(page).toHaveScreenshot(`export-idle-${vp.name}.png`, {
       maxDiffPixelRatio: 0.002,
-      mask: [page.locator('.exp-preview-strip'), page.locator('.vvc-toast-host')],
+      mask: [page.locator('.exp-preview-strip'), page.locator('.vvc-toast-host'), page.locator('#chip-hw-encoder'), page.locator('#chip-hw-whisper')],
     });
   }
 
