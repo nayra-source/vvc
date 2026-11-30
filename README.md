@@ -51,7 +51,7 @@ Pick the path that fits you:
 
 Nothing else to install. FFmpeg, Python, and everything the app needs is built into the installer.
 
-Go to [**Releases**](https://github.com/nayra-source/vvc/tree/main/releases) and download the installer for your system:
+Go to [**Releases**](https://github.com/nayra-source/vvc/releases/latest) and download the installer for your system:
 
 | System | Download | Requirements |
 |---|---|---|
@@ -134,7 +134,7 @@ ffprobe -version
 ### Step 2: Get the code
 
 ```bash
-git clone https://github.com/nayra-source/viral-video-clipper.git
+git clone https://github.com/nayra-source/vvc.git viral-video-clipper
 cd viral-video-clipper
 ```
 
@@ -334,7 +334,9 @@ Where the app keeps its files:
 
 ### Uninstall
 
-- **macOS app (Option A):** drag **vvc.app** from Applications to the Trash.
+- **macOS app (Option A):** drag **Viral Video Clipper** (`vvc.app`) from Applications to the Trash.
+- **Windows installer (Option A):** uninstall **Viral Video Clipper** from **Settings → Apps**.
+- **Linux AppImage (Option A):** delete the `.AppImage` file.
 - **Run from source (Option B):** delete the `viral-video-clipper` folder.
 
 Your settings and downloaded models are kept in case you come back. To remove them too, delete the folders in the table above.
@@ -346,7 +348,7 @@ Your settings and downloaded models are kept in case you come back. To remove th
 | Problem | What to do |
 |---|---|
 | **macOS says the app can't be opened or can't be verified** | Use **System Settings → Privacy & Security → Open Anyway** ([details](#first-launch-the-unidentified-developer-warning)). |
-| **The downloaded `.dmg` app won't start at all** | It needs an **Apple Silicon** Mac on **macOS 14 or newer**. On Intel Macs, Windows and Linux, use [Option B](#option-b-run-from-source-macos-windows-linux). |
+| **The downloaded `.dmg` app won't start at all** | It needs an **Apple Silicon** Mac on **macOS 14 or newer**. On Intel Macs, use [Option B](#option-b-run-from-source-macos-windows-linux). |
 | **Setup problems (Python, Node, FFmpeg, Electron)** | See [Stuck during setup?](#stuck-during-setup). |
 | **Analysis seems stuck at the start** | On first use the speech model is downloading. Make sure you are online and watch the progress bar at the bottom. |
 | **"No clips found"** | Lower the **minimum score** to `0`–`40`, or pick a wider clip-length range such as 15–30 s, then analyze or re-rank again. Check that the video has clear speech. |
@@ -364,10 +366,10 @@ Your settings and downloaded models are kept in case you come back. To remove th
 Yes. There are no subscriptions, logins or cloud services. Internet is only needed for the one-time model download and for videos you download from links.
 
 **Which systems does it support?**
-macOS, Windows and Linux. A ready-to-run app is available for macOS (Apple Silicon) now, and Windows and Linux executables are coming soon. Until then, [run from source](#option-b-run-from-source-macos-windows-linux) on any of them.
+macOS (Apple Silicon `.dmg`), Windows (64-bit `.exe` installer), and Linux (64-bit `.AppImage`) all have ready-to-run builds in [Option A](#option-a-download-the-app), or you can [run from source](#option-b-run-from-source-macos-windows-linux) on any of them (including Intel Macs).
 
 **Do I need to install FFmpeg, Python or anything else?**
-Not with the macOS app (Option A): everything is inside `vvc.app`. When running from source (Option B), install the tools in Step 1.
+Not with the packaged installers (Option A): Python, FFmpeg, and all required libraries are bundled inside the app. When running from source (Option B), install the tools in Step 1.
 
 **Is Ollama required?**
 No. It is optional and off by default. The built-in scoring works without it.
@@ -409,7 +411,7 @@ This freezes the Python sidecar, bundles FFmpeg and the JavaScript runtime, pack
 - Build on an Apple Silicon Mac, with a Python 3.12 that targets macOS 14 or older.
 - Without Apple Developer credentials the app is **ad-hoc signed**, and recipients see the first-launch warning described above.
 - With credentials (`CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`) the build is signed with a Developer ID and notarized.
-- Windows and Linux installer builds are in progress.
+- Cross-platform installers for **macOS (`arm64`)**, **Windows (`x64`)**, and **Linux (`x64`)** are built automatically on `v*` tags by [`.github/workflows/release.yml`](.github/workflows/release.yml) using Nuitka + `electron-builder`.
 
 See [`docs/PACKAGING_MAC_ARM64.md`](docs/PACKAGING_MAC_ARM64.md) and [`app/README.md`](app/README.md).
 
