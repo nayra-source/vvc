@@ -53,6 +53,12 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y ffmpeg patchelf
 
+      - name: Set up MSVC (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
       - name: Compile backend with Nuitka
         shell: bash
         run: |
@@ -63,10 +69,48 @@ jobs:
             --output-filename=vvc-bridge${{ runner.os == 'Windows' && '.exe' || '' }} \
             --include-package=vvc \
             --include-package=bridge \
-            --follow-imports \
-            --no-pyi-file \
+            --nofollow-import-to=yt_dlp.extractor.lazy_extractors \
+            --include-package-data=yt_dlp \
             ${{ matrix.nuitka-extra }} \
             bridge/server.py
+
+      - name: Smoke test compiled backend
+        shell: bash
+        run: |
+          BIN="build/nuitka/server.dist/vvc-bridge${{ runner.os == 'Windows' && '.exe' || '' }}"
+          if [ ! -f "$BIN" ]; then
+            BIN="build/nuitka/server.dist/server${{ runner.os == 'Windows' && '.exe' || '' }}"
+          fi
+          ls -lh "$BIN"
+          "$BIN" --version
+          python -u -c '
+          import json, subprocess, sys
+          bin_path = sys.argv[1]
+          reqs = (
+              json.dumps({"jsonrpc": "2.0", "id": 1, "method": "app.init", "params": {"client_version": "ci-smoke", "protocol_version": 1}}) + "\n"
+              + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "download.engine.status", "params": {}}) + "\n"
+          )
+          p = subprocess.Popen([bin_path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+          out, err = p.communicate(reqs, timeout=30)
+          print("STDERR:", err)
+          print("STDOUT:", out)
+          assert p.returncode == 0, f"Sidecar exited {p.returncode}"
+          resps = [json.loads(l) for l in out.strip().splitlines() if l.strip()]
+          by_id = {r.get("id"): r for r in resps}
+          assert "result" in by_id.get(1, {}), f"app.init failed: {by_id}"
+          eng = by_id.get(2, {}).get("result", {})
+          assert eng.get("yt_dlp_version") and eng["yt_dlp_version"] != "unknown", f"yt_dlp check failed: {eng}"
+          print("Smoke test OK: yt_dlp", eng["yt_dlp_version"])
+          ' "$BIN"
+
+      - name: Upload Nuitka crash report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuitka-crash-report-${{ matrix.platform }}
+          path: nuitka-crash-report.xml
+          if-no-files-found: ignore
+          retention-days: 5
 
       - name: Stage backend binary
         shell: bash
