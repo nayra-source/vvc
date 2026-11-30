@@ -269,8 +269,10 @@ def resolve_tool(name: str, override: str = "", override_path: Path | None = Non
 
 def require_tools(ffmpeg_override: str = "", ffprobe_override: str = "") -> tuple[Path, Path]:
     """Resolve ffmpeg and ffprobe paths or raise ToolMissingError with per-OS install instructions."""
-    ffmpeg = resolve_tool("ffmpeg", ffmpeg_override)
-    ffprobe = resolve_tool("ffprobe", ffprobe_override)
+    ff_ovr = ffmpeg_override.strip() or os.environ.get("VVC_FFMPEG", "").strip()
+    fp_ovr = ffprobe_override.strip() or os.environ.get("VVC_FFPROBE", "").strip()
+    ffmpeg = resolve_tool("ffmpeg", ff_ovr)
+    ffprobe = resolve_tool("ffprobe", fp_ovr)
     missing: list[str] = []
     if not ffmpeg:
         missing.append("ffmpeg")
@@ -285,8 +287,9 @@ def require_tools(ffmpeg_override: str = "", ffprobe_override: str = "") -> tupl
             hint = "Install with apt: 'sudo apt update && sudo apt install ffmpeg'"
         else:
             hint = "Install with winget: 'winget install Gyan.FFmpeg' or chocolatey: 'choco install ffmpeg'"
+        searched_path = os.environ.get("PATH", "")
         raise ToolMissingError(
-            f"Required tool(s) {', '.join(missing)} not found on your system.\n{hint}"
+            f"Required tool(s) {', '.join(missing)} not found on your system.\n{hint}\nSearched PATH: {searched_path}"
         )
 
     assert ffmpeg is not None and ffprobe is not None
