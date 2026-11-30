@@ -152,7 +152,7 @@ test('Stage 2: Non-injected 3-min 1080p E2E (analyze -> approve 3 -> export 9:16
     .poll(() => page.locator('#exp-queue-list .vvc-badge', { hasText: /done|replaced/i }).count(), { timeout: 60_000 })
     .toBe(1);
   await sampleRss();
-  await expect(page.locator('#exp-queue-list')).toContainText(/Done|Replaced/i);
+  await expect(page.locator('#exp-queue-list')).toContainText('Blur background');
 
   console.log(`REAL_E2E_PEAK_RSS renderer=${peakRendererRssMb}MB sidecar=${peakSidecarRssMb}MB`);
 

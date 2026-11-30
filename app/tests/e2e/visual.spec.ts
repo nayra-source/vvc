@@ -33,6 +33,7 @@ test('Stage 2: Visual regression baselines at 1440x900 and 1040x680', async () =
       settings: {
         analysis: { min_duration: 15, max_duration: 30, top_n: 10, min_score: 60, whisper_model: 'medium', language: null },
         export: { output_dir: dir, ext: 'mp4', quality: 1, aspect: '9:16', fit: 'Crop to fill' },
+        recent_videos: [],
       },
     });
     await api.bridgeCall('cache.clear');

@@ -83,6 +83,7 @@ test('Downloader E2E & Chain: Paste link, offline reselect, preflight, download+
         };
       }).vvc;
       await api.setUiPrefs({ downloader_terms_accepted: false, download_source_mode: 'file' });
+      await api.bridgeCall('download.history.clear');
       const s = await api.bridgeCall('settings.get');
       const analysis = (s.analysis as Record<string, unknown>) ?? {};
       analysis.min_duration = 5;
