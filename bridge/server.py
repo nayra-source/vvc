@@ -16,6 +16,13 @@ from typing import Any
 
 from bridge.frozen import configure_bundled_ffmpeg, configure_frozen_env
 
+for _stream in (sys.stdin, sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
 configure_frozen_env()
 configure_bundled_ffmpeg()
 

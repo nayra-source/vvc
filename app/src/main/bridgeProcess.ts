@@ -399,6 +399,8 @@ export class BridgeProcess {
       ...process.env,
       ...(usePackagedSidecar ? {} : { PYTHONPATH: root }),
       PYTHONUNBUFFERED: '1',
+      PYTHONIOENCODING: 'utf-8',
+      PYTHONUTF8: '1',
       VVC_RESOURCES: root,
       PATH: app.isPackaged ? (process.env.PATH ?? '/usr/bin:/bin') : augmentedPath(process.env.PATH),
       ...(bundledFfmpeg && !process.env.VVC_FFMPEG ? { VVC_FFMPEG: bundledFfmpeg } : {}),
