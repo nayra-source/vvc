@@ -32,14 +32,13 @@ test('Phase 2 scroll: mouse wheel, keyboard, overscroll containment, and re-rend
   for (const sel of paneSelectors) {
     const loc = page.locator(sel);
     await loc.evaluate((e) => e.scrollIntoView({ block: 'center', inline: 'nearest' }));
+    await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => r())));
     const dims = await loc.evaluate((e) => ({ sh: e.scrollHeight, ch: e.clientHeight }));
     expect(dims.sh, `${sel} must overflow`).toBeGreaterThan(dims.ch);
-    const box = await loc.boundingBox();
-    expect(box).not.toBeNull();
+    await loc.hover();
 
     // 1. Mouse wheel scroll
     const beforeWheel = await loc.evaluate((el) => el.scrollTop);
-    await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
     await page.mouse.wheel(0, 180);
     await expect.poll(() => loc.evaluate((el) => el.scrollTop)).toBeGreaterThan(beforeWheel);
     const afterWheel = await loc.evaluate((el) => el.scrollTop);

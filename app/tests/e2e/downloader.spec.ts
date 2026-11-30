@@ -199,7 +199,7 @@ test('Downloader E2E & Chain: Paste link, offline reselect, preflight, download+
 
     // Settings -> Downloader section
     await page.locator('#ribbon-setup-btn').click();
-    await expect(page.locator('#setup-dl-status')).toContainText('yt-dlp', { timeout: 10_000 });
+    await expect(page.locator('#setup-dl-status')).toHaveText(/yt-dlp|Version \d{4}\./, { timeout: 10_000 });
     await page.screenshot({ path: path.join(shotsDir, 'dl_settings.png') });
     await page.keyboard.press('Escape');
 

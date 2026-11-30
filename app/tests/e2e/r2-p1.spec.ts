@@ -71,7 +71,7 @@ test('R2-P1: R1-R7 and R19 global fixes', async () => {
     // (d) R5, R6, R7, R19 on Analyze
     await page.locator('button[data-ws="analyze"]').click();
     await expect(page.locator('#an-find-btn')).toBeVisible();
-    await expect(page.locator('text=Compute device')).toBeVisible();
+    await expect(page.locator('text=Processing device')).toBeVisible();
     await expect(page.locator('text=Spoken language')).toBeVisible();
     await expect(page.locator('text=Turn on to configure')).toBeVisible();
     await expect(page.locator('#an-cancel-btn')).toHaveCount(0);
