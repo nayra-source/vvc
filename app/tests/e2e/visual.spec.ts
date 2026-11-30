@@ -75,6 +75,8 @@ test('Stage 2: Visual regression baselines at 1440x900 and 1040x680', async () =
       const ws = document.getElementById('workspace-scroll');
       if (ws) ws.scrollTop = 0;
     });
+    await page.waitForLoadState('networkidle');
+    await page.evaluate(() => document.fonts.ready);
     await expect(page).toHaveScreenshot(`source-${vp.name}.png`, {
       maxDiffPixelRatio: 0.002,
       mask: [page.locator('#src-disk-space'), page.locator('#src-disk-readout'), page.locator('.vvc-toast-host'), page.locator('#chip-hw-encoder'), page.locator('#chip-hw-whisper')],
@@ -84,6 +86,8 @@ test('Stage 2: Visual regression baselines at 1440x900 and 1040x680', async () =
     await expect(page.locator('#an-find-btn')).toBeVisible();
     await page.mouse.move(0, 0);
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.waitForLoadState('networkidle');
+    await page.evaluate(() => document.fonts.ready);
     await expect(page).toHaveScreenshot(`analyze-idle-${vp.name}.png`, {
       maxDiffPixelRatio: 0.002,
       mask: [page.locator('.vvc-toast-host'), page.locator('#chip-hw-encoder'), page.locator('#chip-hw-whisper')],
@@ -93,6 +97,8 @@ test('Stage 2: Visual regression baselines at 1440x900 and 1040x680', async () =
     await expect(page.locator('#rev-preview-canvas')).toBeVisible();
     await page.mouse.move(0, 0);
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.waitForLoadState('networkidle');
+    await page.evaluate(() => document.fonts.ready);
     await expect(page).toHaveScreenshot(`review-${vp.name}.png`, {
       maxDiffPixelRatio: 0.002,
       mask: [page.locator('.vvc-toast-host'), page.locator('#rev-preview-canvas'), page.locator('#chip-hw-encoder'), page.locator('#chip-hw-whisper')],
@@ -102,6 +108,8 @@ test('Stage 2: Visual regression baselines at 1440x900 and 1040x680', async () =
     await expect(page.locator('#exp-start-btn')).toBeVisible();
     await page.mouse.move(0, 0);
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.waitForLoadState('networkidle');
+    await page.evaluate(() => document.fonts.ready);
     await expect(page).toHaveScreenshot(`export-idle-${vp.name}.png`, {
       maxDiffPixelRatio: 0.002,
       mask: [page.locator('.exp-preview-strip'), page.locator('.vvc-toast-host'), page.locator('#chip-hw-encoder'), page.locator('#chip-hw-whisper')],

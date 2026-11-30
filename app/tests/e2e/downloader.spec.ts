@@ -103,6 +103,8 @@ test('Downloader E2E & Chain: Paste link, offline reselect, preflight, download+
     // Visual baseline: empty link mode at 1040x680
     await page.mouse.move(0, 0);
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.waitForLoadState('networkidle');
+    await page.evaluate(() => document.fonts.ready);
     await expect(page).toHaveScreenshot('dl-empty-1040x680.png', {
       maxDiffPixelRatio: 0.002,
       mask: [page.locator('.vvc-toast-host'), page.locator('#chip-hw-encoder'), page.locator('#chip-hw-whisper'), page.locator('#dl-history-card')],
@@ -185,6 +187,8 @@ test('Downloader E2E & Chain: Paste link, offline reselect, preflight, download+
       const ws = document.getElementById('workspace-scroll');
       if (ws) ws.scrollTop = 0;
     });
+    await page.waitForLoadState('networkidle');
+    await page.evaluate(() => document.fonts.ready);
     await expect(page).toHaveScreenshot('dl-fetched-1440x900.png', {
       maxDiffPixelRatio: 0.002,
       mask: [
