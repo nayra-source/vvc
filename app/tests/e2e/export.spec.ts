@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { makeCleanEnv, waitForBridgeReady } from './env';
+import { makeCleanEnv, openSourceTab, waitForBridgeReady } from './env';
 
 test('Phase 4: Export preview, aspect/fit/face-aware, .mp4 9:16 crop & .mov blur export, ffprobe & no black box', async () => {
   const appDir = path.resolve(__dirname, '..', '..');
@@ -31,12 +31,11 @@ test('Phase 4: Export preview, aspect/fit/face-aware, .mp4 9:16 crop & .mov blur
   await waitForBridgeReady(page);
 
   // Probe & run analysis
+  await openSourceTab(page);
   await page.locator('#src-path-input').fill(videoPath);
   await page.locator('button', { hasText: 'Load' }).click();
   await expect(page.locator('#src-video-name')).toContainText('hd_12s.mp4', { timeout: 15_000 });
 
-  await page.locator('#src-output-input').fill(outDir);
-  await page.locator('#src-output-input').press('Tab');
   await page.locator('#src-continue-analyze').click();
 
   // Set min=5, max=10 and output_dir so 12s video analyzes and exports to outDir

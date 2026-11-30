@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { makeCleanEnv, waitForBridgeReady } from './env';
+import { makeCleanEnv, openSourceTab, waitForBridgeReady } from './env';
 
 test('Phase 5: Review studio 100 clips, scroll, trim [/], approve A, playback, overlays, transcript seek, search guard', async () => {
   const appDir = path.resolve(__dirname, '..', '..');
@@ -27,6 +27,7 @@ test('Phase 5: Review studio 100 clips, scroll, trim [/], approve A, playback, o
   await page.setViewportSize({ width: 1280, height: 820 });
   await waitForBridgeReady(page);
 
+  await openSourceTab(page);
   await page.locator('#src-path-input').fill(videoPath);
   await page.locator('button', { hasText: 'Load' }).click();
   await expect(page.locator('#src-video-name')).toContainText('review_20s.mp4', { timeout: 15_000 });

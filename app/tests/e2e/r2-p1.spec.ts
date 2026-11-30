@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { makeCleanEnv, waitForBridgeReady } from './env';
+import { makeCleanEnv, openSourceTab, waitForBridgeReady } from './env';
 import { auditCssContent } from '../../tools/palette-audit';
 
 test('R2-P1: R1-R7 and R19 global fixes', async () => {
@@ -32,6 +32,7 @@ test('R2-P1: R1-R7 and R19 global fixes', async () => {
     const page = await electronApp.firstWindow();
     await waitForBridgeReady(page);
 
+    await openSourceTab(page);
     await page.locator('#src-path-input').fill(videoPath);
     await page.locator('button', { hasText: 'Load' }).click();
     await expect(page.locator('#src-video-name')).toContainText('r2_p1_20s.mp4', { timeout: 15_000 });

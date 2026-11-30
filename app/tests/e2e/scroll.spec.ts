@@ -31,7 +31,9 @@ test('Phase 2 scroll: mouse wheel, keyboard, overscroll containment, and re-rend
 
   for (const sel of paneSelectors) {
     const loc = page.locator(sel);
-    await loc.scrollIntoViewIfNeeded();
+    await loc.evaluate((e) => e.scrollIntoView({ block: 'center', inline: 'nearest' }));
+    const dims = await loc.evaluate((e) => ({ sh: e.scrollHeight, ch: e.clientHeight }));
+    expect(dims.sh, `${sel} must overflow`).toBeGreaterThan(dims.ch);
     const box = await loc.boundingBox();
     expect(box).not.toBeNull();
 

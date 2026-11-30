@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { makeCleanEnv, waitForBridgeReady } from './env';
+import { makeCleanEnv, openSourceTab, waitForBridgeReady } from './env';
 
 test('R2-P4: Captions in Review, live overlay, exact frame, and Export summary', async () => {
   const appDir = path.resolve(__dirname, '..', '..');
@@ -26,6 +26,7 @@ test('R2-P4: Captions in Review, live overlay, exact frame, and Export summary',
     const page = await electronApp.firstWindow();
     await waitForBridgeReady(page);
 
+    await openSourceTab(page);
     await page.locator('#src-path-input').fill(videoPath);
     await page.locator('button', { hasText: 'Load' }).click();
     await expect(page.locator('#src-video-name')).toContainText('cap_20s.mp4', { timeout: 15_000 });

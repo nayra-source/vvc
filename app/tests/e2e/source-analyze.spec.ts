@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { makeCleanEnv, waitForBridgeReady } from './env';
+import { makeCleanEnv, openSourceTab, waitForBridgeReady } from './env';
 
 test('Phase 3: Source probe, Analyze run, single progressbar, cancel, cache, re-rank, scroll at 1040x680', async () => {
   const appDir = path.resolve(__dirname, '..', '..');
@@ -43,6 +43,7 @@ test('Phase 3: Source probe, Analyze run, single progressbar, cancel, cache, re-
   await waitForBridgeReady(page);
 
   // 1. Source: load 20s video
+  await openSourceTab(page);
   await page.locator('#src-path-input').fill(videoPath);
   await page.locator('button', { hasText: 'Load' }).click();
 
@@ -51,9 +52,15 @@ test('Phase 3: Source probe, Analyze run, single progressbar, cancel, cache, re-
   await expect(page.locator('#src-meta-badges')).toContainText('640×360');
 
   // Set output folder
-  await page.locator('#src-output-input').fill(outDir);
-  await page.locator('#src-output-input').press('Tab');
-  await expect(page.locator('#src-output-input')).toHaveValue(outDir);
+  await page.evaluate(async (dir) => {
+    const api = (window as unknown as {
+      vvc: { bridgeCall: (m: string, p?: Record<string, unknown>) => Promise<Record<string, unknown>> };
+    }).vvc;
+    const s = await api.bridgeCall('settings.get');
+    const exp = (s.export as Record<string, unknown>) ?? {};
+    exp.output_dir = dir;
+    await api.bridgeCall('settings.set', { settings: { ...s, export: exp } });
+  }, outDir);
   await page.screenshot({ path: path.join(shotsDir, 'p3_source.png') });
 
   // 2. Continue to Analyze

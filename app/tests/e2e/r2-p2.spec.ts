@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { makeCleanEnv, waitForBridgeReady } from './env';
+import { makeCleanEnv, openSourceTab, waitForBridgeReady } from './env';
 
 test('R2-P2: Output folder, naming, conflicts, preview, and queue context menu', async () => {
   const appDir = path.resolve(__dirname, '..', '..');
@@ -35,10 +35,18 @@ test('R2-P2: Output folder, naming, conflicts, preview, and queue context menu',
     await waitForBridgeReady(page);
 
     // Load video -> output folder must remain empty (R8)
+    await openSourceTab(page);
     await page.locator('#src-path-input').fill(videoPath);
     await page.locator('button', { hasText: 'Load' }).click();
     await expect(page.locator('#src-video-name')).toContainText('r2_p2_20s.mp4', { timeout: 15_000 });
-    await expect(page.locator('#src-output-input')).toHaveValue('');
+    const outDirAfterLoad = await page.evaluate(async () => {
+      const api = (window as unknown as {
+        vvc: { bridgeCall: (m: string, p?: Record<string, unknown>) => Promise<{ export?: { output_dir?: string | null } }> };
+      }).vvc;
+      const s = await api.bridgeCall('settings.get');
+      return s.export?.output_dir ?? null;
+    });
+    expect(outDirAfterLoad).toBeNull();
 
     await page.evaluate(async () => {
       const api = (window as unknown as {

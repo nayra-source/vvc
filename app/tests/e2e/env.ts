@@ -47,3 +47,15 @@ export async function waitForBridgeReady(page: Page, timeoutMs = 30_000): Promis
     `Python bridge did not connect within ${timeoutMs}ms (last status: ${JSON.stringify(lastStatus)})`,
   );
 }
+
+export async function openSourceTab(page: Page): Promise<void> {
+  const sourceBtn = page.locator('button[data-ws="source"]');
+  if (await sourceBtn.isVisible()) {
+    await sourceBtn.click();
+  }
+  const openFileBtn = page.locator('#src-mode-switch button', { hasText: 'Open file' });
+  if (await openFileBtn.isVisible()) {
+    await openFileBtn.click();
+  }
+  await expect(page.locator('#src-path-input')).toBeVisible({ timeout: 15_000 });
+}

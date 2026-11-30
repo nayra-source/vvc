@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { makeCleanEnv, waitForBridgeReady } from './env';
+import { makeCleanEnv, openSourceTab, waitForBridgeReady } from './env';
 
 function probeMedia(filePath: string): { width: number; height: number; hasAudio: boolean } {
   const out = execSync(
@@ -61,11 +61,19 @@ test('Stage 2: Non-injected 3-min 1080p E2E (analyze -> approve 3 -> export 9:16
   };
 
   // 1. Open video & set output folder
+  await openSourceTab(page);
   await page.locator('#src-path-input').fill(videoPath);
   await page.locator('button', { hasText: 'Load' }).click();
   await expect(page.locator('#src-video-name')).toContainText('real_3min_1080p.mp4', { timeout: 20_000 });
-  await page.locator('#src-output-input').fill(outDir);
-  await page.locator('#src-output-input').press('Tab');
+  await page.evaluate(async (dir) => {
+    const api = (window as unknown as {
+      vvc: { bridgeCall: (m: string, p?: Record<string, unknown>) => Promise<Record<string, unknown>> };
+    }).vvc;
+    const s = await api.bridgeCall('settings.get');
+    const exp = (s.export as Record<string, unknown>) ?? {};
+    exp.output_dir = dir;
+    await api.bridgeCall('settings.set', { settings: { ...s, export: exp } });
+  }, outDir);
 
   // 2. Analyze (real probe + audio + visual + rank, fake transcriber since Whisper model is not cached)
   await page.locator('#src-continue-analyze').click();

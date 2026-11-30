@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { makeCleanEnv, waitForBridgeReady } from './env';
+import { makeCleanEnv, openSourceTab, waitForBridgeReady } from './env';
 
 async function dispatchRealTrackpadWheel(
   page: import('@playwright/test').Page,
@@ -39,6 +39,7 @@ test('Stage 2: Trackpad fractional & mouse-wheel scrolling across all scrollable
   await page.setViewportSize({ width: 1040, height: 680 });
   await waitForBridgeReady(page);
 
+  await openSourceTab(page);
   await page.locator('#src-path-input').fill(videoPath);
   await page.locator('button', { hasText: 'Load' }).click();
   await expect(page.locator('#src-video-name')).toContainText('wheel_20s.mp4', { timeout: 15_000 });

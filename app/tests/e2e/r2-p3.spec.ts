@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { makeCleanEnv, waitForBridgeReady } from './env';
+import { makeCleanEnv, openSourceTab, waitForBridgeReady } from './env';
 
 test('R2-P3: Review studio without timeline, output preview, delete/undo, inspector', async () => {
   const appDir = path.resolve(__dirname, '..', '..');
@@ -27,6 +27,7 @@ test('R2-P3: Review studio without timeline, output preview, delete/undo, inspec
     const page = await electronApp.firstWindow();
     await waitForBridgeReady(page);
 
+    await openSourceTab(page);
     await page.locator('#src-path-input').fill(videoPath);
     await page.locator('button', { hasText: 'Load' }).click();
     await expect(page.locator('#src-video-name')).toContainText('hd_30s.mp4', { timeout: 15_000 });

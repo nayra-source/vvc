@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { makeCleanEnv, waitForBridgeReady } from './env';
+import { makeCleanEnv, openSourceTab, waitForBridgeReady } from './env';
 
 test('Phase 7: Hardening — unicode/spaces, no-audio/odd-size, sidecar crash recovery, 2h RSS, Setup modal, resize storm', async () => {
   const appDir = path.resolve(__dirname, '..', '..');
@@ -32,6 +32,7 @@ test('Phase 7: Hardening — unicode/spaces, no-audio/odd-size, sidecar crash re
   await waitForBridgeReady(page);
 
   // 1. Unicode + spaces + long filename + middle ellipsis
+  await openSourceTab(page);
   await page.locator('#src-path-input').fill(unicodePath);
   await page.locator('button', { hasText: 'Load' }).click();
   await expect(page.locator('#chip-project')).toContainText('_01.mp4', { timeout: 15_000 });
