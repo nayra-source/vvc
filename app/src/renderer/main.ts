@@ -16,6 +16,14 @@ import { store, type AppStoreState } from './state/store';
 import { createAppHeader, ToastManager, type StepId } from './ui';
 import { plural } from './utils/format';
 
+function releaseMediaElements(root: HTMLElement): void {
+  root.querySelectorAll<HTMLVideoElement>('video').forEach((v) => {
+    v.pause();
+    v.removeAttribute('src');
+    v.load();
+  });
+}
+
 function workspaceToStep(ws: WorkspaceId): StepId {
   if (ws === 'analyze') return 2;
   if (ws === 'export' || ws === 'review') return 3;
@@ -94,6 +102,10 @@ async function bootstrap(): Promise<void> {
     }
 
     if (!needsFullRender) return;
+
+    if (state.workspace !== lastWorkspace) {
+      releaseMediaElements(mainHost);
+    }
 
     lastWorkspace = state.workspace;
     lastVideoPath = state.video?.path ?? null;

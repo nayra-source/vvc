@@ -412,6 +412,11 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
   footer.appendChild(footerInner);
 
   screen.append(body, footer);
+  container.querySelectorAll<HTMLVideoElement>('video').forEach((v) => {
+    v.pause();
+    v.removeAttribute('src');
+    v.load();
+  });
   container.replaceChildren(screen);
   if (prevLeftScroll > 0) {
     const nextLeft = container.querySelector<HTMLElement>('.export-left');
