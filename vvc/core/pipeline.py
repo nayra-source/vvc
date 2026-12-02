@@ -10,7 +10,7 @@ import numpy as np
 
 from vvc.analysis.audio import analyze_audio, load_wav_mono, temp_wav
 from vvc.analysis.candidates import generate_candidates
-from vvc.analysis.scoring import score_candidates, select_top
+from vvc.analysis.scoring import score_candidates, select_adaptive_clips
 from vvc.analysis.text import OllamaClient
 from vvc.analysis.transcribe import Transcriber, create_transcriber
 from vvc.analysis.visual import analyze_visual
@@ -69,10 +69,9 @@ class AnalysisPipeline:
         # 1b. Probe container metadata
         self.emit.progress("probe", 0.01, f"Probing {resolved_video.name}...")
         info = probe(self.hw.ffprobe_path, resolved_video)
-        if info.duration < self.settings.min_duration:
+        if info.duration < 3.0:
             raise VVCError(
-                f"Video duration ({info.duration:.1f}s) is shorter than minimum clip "
-                f"duration ({self.settings.min_duration:.1f}s)."
+                f"Video duration ({info.duration:.1f}s) is too short (minimum 3.0s)."
             )
         self.emit.progress("probe", 0.02, f"Probed: {info.width}x{info.height}, {info.duration:.1f}s")
 
@@ -202,30 +201,29 @@ class AnalysisPipeline:
         self.cancel.raise_if_cancelled()
         self.emit.progress("rank", 0.90, "Generating candidate boundaries...")
 
-        # 1. Connect to Ollama LLM if requested
+        # 1. Auto-detect local Ollama LLM (optional, silent fallback)
         llm: OllamaClient | None = None
-        if self.settings.use_llm:
-            client = OllamaClient(
-                url=self.settings.ollama_url,
-                model=self.settings.ollama_model,
-                log=self.emit.log_fn(),
-            )
-            if client.available():
-                llm = client
-            else:
-                self.emit.log(
-                    f"Ollama server not reachable at '{self.settings.ollama_url}'. Falling back to heuristic scoring.",
-                    level="warning",
-                )
+        ollama_client = OllamaClient(
+            url=self.settings.ollama_url,
+            model=self.settings.ollama_model,
+            log=self.emit.log_fn(),
+        )
+        if ollama_client.available():
+            llm = ollama_client
+            self.emit.log(f"Ollama detected; using LLM scoring path ({llm.model}).")
+        else:
+            self.emit.log("Ollama not available; using non-LLM heuristic scoring path.")
 
-        # 2. Candidate generation
+        # 2. Candidate generation (adaptive 15-60s range, scaled down for short videos)
+        eff_min = min(15.0, max(3.0, result.video.duration * 0.4))
+        eff_max = min(60.0, max(eff_min + 1.0, result.video.duration))
         candidates = generate_candidates(
             transcript=result.transcript,
             audio=result.audio,
             visual=result.visual,
             duration=result.video.duration,
-            min_len=self.settings.min_duration,
-            max_len=self.settings.max_duration,
+            min_len=eff_min,
+            max_len=eff_max,
         )
 
         # 3. Score candidates
@@ -240,11 +238,10 @@ class AnalysisPipeline:
             log=self.emit.log_fn(),
         )
 
-        # 4. Select top non-overlapping clips
-        top_clips = select_top(
+        # 4. Adaptive clip selection based on video length and score distribution
+        top_clips = select_adaptive_clips(
             clips=scored,
-            top_n=self.settings.top_n,
-            min_score=self.settings.min_score,
+            video_duration=result.video.duration,
         )
 
         if not top_clips:

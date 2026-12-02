@@ -1,7 +1,7 @@
 import { client, toMediaUrl } from '../api/client';
 import type { ScoredClip } from '../api/types';
 import { store, type AppStoreState } from '../state/store';
-import { createBadge, createButton, createCheckbox, type ToastManager } from '../ui';
+import { createBadge, createButton, createCheckbox, openCaptionModal, type ToastManager } from '../ui';
 import { openTrimModal } from '../ui/TrimModal';
 import { plural } from '../utils/format';
 
@@ -82,9 +82,20 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
   heading.className = 't-page-title export-heading';
   heading.textContent = `${clips.length} ${clips.length === 1 ? 'clip is' : 'clips are'} ready`;
 
+  const subtitleRow = document.createElement('div');
+  subtitleRow.className = 'export-subtitle-row';
+
   const subtitle = document.createElement('p');
   subtitle.className = 't-subtitle export-subtitle';
   subtitle.textContent = 'We found the most shareable moments for you';
+
+  const customizeCapsBtn = document.createElement('button');
+  customizeCapsBtn.type = 'button';
+  customizeCapsBtn.className = 'export-status__reveal';
+  customizeCapsBtn.textContent = 'Customize captions';
+  customizeCapsBtn.addEventListener('click', () => openCaptionModal(toasts));
+
+  subtitleRow.append(subtitle, customizeCapsBtn);
 
   const grid = document.createElement('div');
   grid.className = 'clip-grid';
@@ -185,7 +196,7 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
     grid.appendChild(card);
   });
 
-  left.append(heading, subtitle, grid);
+  left.append(heading, subtitleRow, grid);
 
   // Right column: Phone preview (UI_SPEC.md section 6.3)
   const right = document.createElement('div');

@@ -5,6 +5,8 @@ from pathlib import Path
 
 import numpy as np
 
+from vvc.os_mapping import default_export_ext
+
 
 # --------------------------------------------------------------------------- #
 # Exceptions
@@ -197,13 +199,13 @@ class AnalysisSettings:
 @dataclass
 class ExportSettings:
     output_dir: Path | None = None
-    ext: str = ".mp4"
+    ext: str = field(default_factory=default_export_ext)
     quality: int = 1  # 0 Balanced,1 High,2 Maximum
     fast_copy: bool = False
-    aspect: str = "Original"
+    aspect: str = "9:16 Vertical"
     fit: str = "Crop to fill"
     face_aware: bool = True
-    captions: bool = False
+    captions: bool = True
     caption_style: CaptionStyle = field(default_factory=CaptionStyle)
     use_hw_encoder: bool = True
     name_template: str = "score_{score}_{stem}_{rank:02d}"

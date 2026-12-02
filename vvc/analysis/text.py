@@ -55,15 +55,19 @@ class OllamaClient:
         self.log = log
 
     def available(self) -> bool:
-        """Check if Ollama server is running and requested model is installed."""
+        """Check if Ollama server is running and pick an installed model automatically."""
         try:
-            resp = requests.get(f"{self.url}/api/tags", timeout=2.0)
+            resp = requests.get(f"{self.url}/api/tags", timeout=1.5)
             if resp.status_code != 200:
                 return False
             data = resp.json()
-            models = [m.get("name", "") for m in data.get("models", [])]
+            models = [m.get("name", "") for m in data.get("models", []) if m.get("name")]
+            if not models:
+                return False
             base_target = self.model.split(":")[0].lower()
-            return any(m.lower().startswith(base_target) for m in models)
+            matched = next((m for m in models if m.lower().startswith(base_target)), None)
+            self.model = matched or models[0]
+            return True
         except Exception:
             return False
 

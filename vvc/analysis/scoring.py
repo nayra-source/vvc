@@ -166,3 +166,42 @@ def select_top(
         result.append(replace(c, rank=rank_idx, id=rank_idx))
 
     return result
+
+
+def select_adaptive_clips(
+    clips: list[ScoredClip],
+    video_duration: float,
+    max_clips: int = 8,
+    max_overlap: float = 0.25,
+) -> list[ScoredClip]:
+    """Automatically choose how many non-overlapping clips to return based on video length and score distribution.
+
+    - Strong videos (high scores) yield more clips up to a length-based cap.
+    - Weak videos (low scores) yield only their best 1-2 moments.
+    - Always returns at least 1 clip when any candidate exists.
+    """
+    if not clips:
+        return []
+
+    length_cap = max(1, min(max_clips, int(max(0.0, video_duration) // 45.0) + 2))
+    sorted_clips = sorted(clips, key=lambda c: c.final_score, reverse=True)
+
+    non_overlapping: list[ScoredClip] = []
+    for clip in sorted_clips:
+        if any(overlap_ratio(clip.start, clip.end, s.start, s.end) > max_overlap for s in non_overlapping):
+            continue
+        non_overlapping.append(clip)
+        if len(non_overlapping) >= length_cap:
+            break
+
+    if not non_overlapping:
+        return []
+
+    best_score = non_overlapping[0].final_score
+    adaptive_floor = max(25, int(round(best_score * 0.65)))
+    selected = [non_overlapping[0]]
+    for clip in non_overlapping[1:]:
+        if clip.final_score >= adaptive_floor:
+            selected.append(clip)
+
+    return [replace(c, rank=idx, id=idx) for idx, c in enumerate(selected, start=1)]
