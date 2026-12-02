@@ -1,6 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
@@ -45,7 +46,7 @@ def _is_test_asset(dst: str) -> bool:
     )
 
 
-for pkg in (
+_pkgs = [
     "faster_whisper",
     "ctranslate2",
     "tokenizers",
@@ -57,7 +58,11 @@ for pkg in (
     "yt_dlp",
     "yt_dlp_ejs",
     "certifi",
-):
+]
+if sys.platform == "darwin":
+    _pkgs.append("mlx_whisper")
+
+for pkg in _pkgs:
     d, b, h = collect_all(pkg)
     datas += [(src, dst) for src, dst in d if not _is_test_asset(dst)]
     binaries += b

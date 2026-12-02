@@ -28,7 +28,7 @@ jobs:
         include:
           - os: macos-latest              # Apple Silicon runner
             platform: macos-arm64
-            nuitka-extra: --macos-target-arch=arm64
+            nuitka-extra: --macos-target-arch=arm64 --include-package=mlx_whisper
           - os: windows-latest
             platform: windows-x64
             nuitka-extra: ""
@@ -221,12 +221,12 @@ jobs:
           chmod +x build/ffmpeg/${{ matrix.platform }}/ffmpeg || true
           chmod +x build/ffmpeg/${{ matrix.platform }}/ffprobe || true
 
-      # Fetch Deno JS runtime (macOS only, as used by the existing config)
-      - name: Fetch Deno runtime (macOS)
-        if: runner.os == 'macOS'
+      # Fetch Deno JS runtime and Whisper base model on all platforms for 100% offline installers
+      - name: Fetch Deno runtime & Whisper base model
         run: |
           pip install -r requirements.txt
           python tools/fetch_jsruntime.py
+          python tools/fetch_model.py --model base
 
       - name: Install Node dependencies
         working-directory: app

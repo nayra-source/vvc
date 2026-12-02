@@ -13,6 +13,7 @@ import numpy as np
 from vvc.core.events import CancelToken, LogFn, ProgressFn
 from vvc.hardware import HardwareInfo
 from vvc.models import AnalysisSettings, Cancelled, Segment, Transcript, VVCError, Word
+from vvc.platform_utils import resolve_bundled_whisper_model
 
 logger = logging.getLogger("vvc.analysis.transcribe")
 
@@ -196,13 +197,24 @@ class FasterWhisperTranscriber:
         try:
             from faster_whisper import WhisperModel
 
-            model = WhisperModel(
-                self.model_name,
-                device=dev,
-                compute_type=comp,
-                cpu_threads=cpu_threads,
-                download_root=str(self.models_dir),
-            )
+            bundled_path = resolve_bundled_whisper_model(self.model_name)
+            if bundled_path is not None:
+                self.log(f"Loading bundled offline Whisper model from '{bundled_path}'...")
+                model = WhisperModel(
+                    str(bundled_path),
+                    device=dev,
+                    compute_type=comp,
+                    cpu_threads=cpu_threads,
+                    local_files_only=True,
+                )
+            else:
+                model = WhisperModel(
+                    self.model_name,
+                    device=dev,
+                    compute_type=comp,
+                    cpu_threads=cpu_threads,
+                    download_root=str(self.models_dir),
+                )
             with _MODEL_CACHE_LOCK:
                 _MODEL_CACHE[cache_key] = model
             self._model = model

@@ -19,6 +19,10 @@ files:
 extraResources:
   - from: ../assets/face_detection_yunet_2023mar.onnx
     to: assets/face_detection_yunet_2023mar.onnx
+  - from: ../build/models
+    to: models
+    filter:
+      - "**/*"
   - from: ../THIRD_PARTY_NOTICES.txt
     to: THIRD_PARTY_NOTICES.txt
   - from: ../LICENSE.txt
@@ -95,6 +99,10 @@ win:
       filter:
         - ffmpeg.exe
         - ffprobe.exe
+    - from: ../packaging/bin/win32-x64
+      to: bin/win32-x64
+      filter:
+        - deno.exe
 nsis:
   oneClick: false
   perMachine: false
@@ -127,3 +135,7 @@ linux:
       filter:
         - ffmpeg
         - ffprobe
+    - from: ../packaging/bin/linux-x64
+      to: bin/linux-x64
+      filter:
+        - deno

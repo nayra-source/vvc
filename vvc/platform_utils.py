@@ -146,6 +146,7 @@ def assets_dir() -> Path:
     if getattr(sys, "frozen", False) or "__compiled__" in globals():
         exe_dir = Path(sys.executable).resolve().parent
         candidates.append(exe_dir / "assets")
+        candidates.append(exe_dir.parent / "assets")
         candidates.append(exe_dir.parent / "Resources" / "assets")
         candidates.append(Path(__file__).resolve().parent.parent / "assets")
         candidates.append(exe_dir)
@@ -157,6 +158,44 @@ def assets_dir() -> Path:
         if cand.is_dir():
             return cand
     return candidates[-1]
+
+
+def bundled_models_dir() -> Path | None:
+    """Return the bundled ``models`` directory if present (frozen app or build/models)."""
+    candidates: list[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        mp = Path(meipass)
+        candidates.append(mp / "models")
+    if getattr(sys, "frozen", False) or "__compiled__" in globals():
+        exe_dir = Path(sys.executable).resolve().parent
+        candidates.extend([
+            exe_dir / "models",
+            exe_dir.parent / "models",
+            exe_dir.parent / "Resources" / "models",
+        ])
+    candidates.append(assets_dir().parent / "models")
+    candidates.append(Path(__file__).resolve().parent.parent / "build" / "models")
+    for cand in candidates:
+        if cand.is_dir():
+            return cand
+    return None
+
+
+def resolve_bundled_whisper_model(model_name: str, models_root: Path | None = None) -> Path | None:
+    """Locate a pre-bundled faster-whisper model directory (containing model.bin) for offline use."""
+    root = models_root if models_root is not None else bundled_models_dir()
+    if root is None or not root.is_dir():
+        return None
+    model_dir = root / model_name
+    if not model_dir.is_dir():
+        return None
+    if (model_dir / "model.bin").is_file():
+        return model_dir
+    for hit in model_dir.rglob("model.bin"):
+        if hit.is_file():
+            return hit.parent
+    return None
 
 
 def asset_path(filename: str) -> Path | None:
