@@ -12,8 +12,8 @@ export function createProgressRing(initialPercent = 0): ProgressRingHandle {
   const wrap = document.createElement('div');
   wrap.className = 'progress-ring';
 
-  const size = 200;
-  const strokeWidth = 14;
+  const size = 148;
+  const strokeWidth = 10;
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
 
@@ -66,6 +66,7 @@ export function createProgressRing(initialPercent = 0): ProgressRingHandle {
   const setProgress = (percent: number): void => {
     const clamped = Math.max(0, Math.min(100, Math.round(percent)));
     const offset = circumference * (1 - clamped / 100);
+    fill.style.strokeDashoffset = String(offset);
     fill.setAttribute('stroke-dashoffset', String(offset));
     label.textContent = `${clamped}%`;
   };

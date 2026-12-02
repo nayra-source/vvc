@@ -5,6 +5,7 @@ import { createButton, createCard, createProgressBar, createProgressRing, type P
 let activeRing: ProgressRingHandle | null = null;
 let activeBar: ProgressBarHandle | null = null;
 let activePill: HTMLDivElement | null = null;
+let activeSubtitle: HTMLParagraphElement | null = null;
 
 function fmtDuration(sec: number): string {
   const s = Math.max(0, Math.round(sec));
@@ -14,7 +15,7 @@ function fmtDuration(sec: number): string {
 }
 
 function getProgressPercent(state: AppStoreState): number {
-  if (state.activeTask && state.activeTask.kind === 'analyze') {
+  if (state.activeTask) {
     return Math.max(0, Math.min(100, Math.round(state.activeTask.fraction * 100)));
   }
   if (state.analysis !== null) {
@@ -47,9 +48,9 @@ function renderCheckIcon(status: StepStatus): HTMLElement {
   wrap.className = 'checklist-pill__icon';
   if (status === 'done') {
     wrap.innerHTML = `
-      <svg width="28" height="28" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-        <circle cx="14" cy="14" r="12.5" stroke="var(--ok)" stroke-width="2"/>
-        <path d="M8.5 14.5L12.2 18L19.5 10.5" stroke="var(--ok)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <svg width="20" height="20" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <circle cx="14" cy="14" r="12.5" stroke="var(--ok)" stroke-width="2.2"/>
+        <path d="M8.5 14.5L12.2 18L19.5 10.5" stroke="var(--ok)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
     `;
   } else {
@@ -79,6 +80,9 @@ export function updateAnalyzeProgress(_container: HTMLElement, state: AppStoreSt
   const pct = getProgressPercent(state);
   activeRing?.setProgress(pct);
   activeBar?.setProgress(pct);
+  if (activeSubtitle) {
+    activeSubtitle.textContent = state.activeTask?.message || (pct >= 100 ? 'Clips ready!' : 'Listening for great hooks and highlights');
+  }
   if (activePill) {
     renderChecklistItems(activePill, getChecklistStates(state, pct));
   }
@@ -128,7 +132,8 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
 
   const subtitle = document.createElement('p');
   subtitle.className = 'creating-progress-col__subtitle';
-  subtitle.textContent = 'Listening for great hooks and highlights';
+  subtitle.textContent = state.activeTask?.message || 'Listening for great hooks and highlights';
+  activeSubtitle = subtitle;
 
   activeBar = createProgressBar(pct);
 

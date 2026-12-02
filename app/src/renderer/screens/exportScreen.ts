@@ -63,6 +63,7 @@ async function resolveDefaultExportDir(state: AppStoreState): Promise<string | n
 }
 
 export function renderExportScreen(container: HTMLElement, state: AppStoreState, toasts: ToastManager): void {
+  const prevLeftScroll = container.querySelector<HTMLElement>('.export-left')?.scrollTop ?? 0;
   const clips = state.clips;
   if (focusedClipId === null || !clips.some((c) => c.id === focusedClipId)) {
     focusedClipId = clips[0]?.id ?? null;
@@ -263,7 +264,10 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
   }
 
   phone.append(notch, phoneScreen);
-  right.appendChild(phone);
+  const previewBox = document.createElement('div');
+  previewBox.className = 'export-preview-box';
+  previewBox.appendChild(phone);
+  right.appendChild(previewBox);
 
   body.append(left, right);
 
@@ -361,4 +365,10 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
 
   screen.append(body, footer);
   container.replaceChildren(screen);
+  if (prevLeftScroll > 0) {
+    const nextLeft = container.querySelector<HTMLElement>('.export-left');
+    if (nextLeft) {
+      nextLeft.scrollTop = prevLeftScroll;
+    }
+  }
 }

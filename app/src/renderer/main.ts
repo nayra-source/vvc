@@ -79,7 +79,7 @@ async function bootstrap(): Promise<void> {
       activeKind !== lastActiveKind ||
       (state.workspace === 'source' && state.download.url !== lastDlUrl && !document.activeElement?.matches('#dl-url-input'));
 
-    if (!needsFullRender && state.workspace === 'analyze' && activeKind === 'analyze') {
+    if (!needsFullRender && state.workspace === 'analyze' && activeKind !== null) {
       updateAnalyzeProgress(mainHost, state);
       return;
     }
