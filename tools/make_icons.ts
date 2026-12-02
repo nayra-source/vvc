@@ -1,6 +1,6 @@
-import fs from 'node:fs';
+import * as fs from 'node:fs';
 import { createRequire } from 'node:module';
-import path from 'node:path';
+import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -14,7 +14,21 @@ const { Resvg } = appRequire('@resvg/resvg-js') as {
     render(): { asPng(): Buffer; width: number; height: number };
   };
 };
-const sharp = appRequire('sharp') as typeof import('sharp');
+interface SharpInstance {
+  metadata(): Promise<{ width?: number; height?: number }>;
+  resize(w: number, h: number, opts?: Record<string, unknown>): SharpInstance;
+  composite(overlays: Array<{ input: Buffer; left: number; top: number }>): SharpInstance;
+  ensureAlpha(alpha?: number): SharpInstance;
+  png(): SharpInstance;
+  toBuffer(): Promise<Buffer>;
+  toFile(fileOut: string): Promise<unknown>;
+}
+
+type SharpFn = ((input: Buffer) => SharpInstance) & {
+  kernel: { lanczos3: unknown };
+};
+
+const sharp = appRequire('sharp') as SharpFn;
 const png2icons = appRequire('png2icons') as {
   createICNS(input: Buffer, scalingAlgorithm: number, compression: number): Buffer | null;
   BICUBIC2: number;
@@ -144,7 +158,7 @@ async function generateContactSheet(sizedBuffers: Map<number, Buffer>): Promise<
 </svg>`;
   const basePng = new Resvg(bgSvg).render().asPng();
 
-  const composites: sharp.OverlayOptions[] = [];
+  const composites: Array<{ input: Buffer; left: number; top: number }> = [];
   for (const [rowIdx] of [0, 1].entries()) {
     let x = pad;
     const rowTop = rowIdx * rowH;
