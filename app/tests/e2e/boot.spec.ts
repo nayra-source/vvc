@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { makeCleanEnv, waitForBridgeReady } from './env';
 
-test('Phase 1 boot: handshake, hardware chips, CSP, reconnect, clean exit', async () => {
+test('Boot: bridge handshake, 3-step header, CSP, reconnect, clean exit', async () => {
   const appDir = path.resolve(__dirname, '..', '..');
   const screenshotPath = path.resolve(appDir, '..', 'docs', 'screenshots', 'p1_shell.png');
   fs.mkdirSync(path.dirname(screenshotPath), { recursive: true });
@@ -20,6 +20,8 @@ test('Phase 1 boot: handshake, hardware chips, CSP, reconnect, clean exit', asyn
   const externalRequests: string[] = [];
 
   const page = await electronApp.firstWindow();
+  await page.setViewportSize({ width: 1440, height: 810 });
+
   page.on('console', (msg) => {
     if (msg.type() === 'error') {
       consoleErrors.push(msg.text());
@@ -44,19 +46,17 @@ test('Phase 1 boot: handshake, hardware chips, CSP, reconnect, clean exit', asyn
     });
   });
 
-  // 1. Wait for bridge handshake & real hardware chips
+  // 1. Wait for bridge handshake & 3-step UI shell
   await waitForBridgeReady(page);
-  const hwChip = page.locator('#chip-hw-encoder');
-  const hwText = await hwChip.innerText();
-  expect(hwText).toMatch(/^(Fast Export · GPU|Standard Export · CPU|Setup Needed|Encode · |GPU · |CPU · |Tools Missing)/);
-
-  const whisperChip = page.locator('#chip-hw-whisper');
-  await expect(whisperChip).toHaveText(/Whisper|Speech AI/);
+  await expect(page.locator('.app-header')).toBeVisible();
+  await expect(page.locator('.stepper__step')).toHaveCount(3);
+  await expect(page.locator('#dl-url-input')).toBeVisible();
+  await expect(page.locator('#btn-create-clips')).toBeDisabled();
 
   // 2. Capture screenshot
   await page.screenshot({ path: screenshotPath });
 
-  // 3. Kill Python sidecar and verify "Reconnecting…" + automatic recovery
+  // 3. Kill Python sidecar and verify automatic recovery
   const statusBefore = await page.evaluate(async () => {
     const api = (window as unknown as { vvc: { bridgeStatus: () => Promise<{ pid: number | null }> } }).vvc;
     return api.bridgeStatus();
@@ -66,23 +66,18 @@ test('Phase 1 boot: handshake, hardware chips, CSP, reconnect, clean exit', asyn
 
   process.kill(oldPid, 'SIGKILL');
 
-  const banner = page.locator('#bridge-banner');
-  await expect(banner).toBeVisible({ timeout: 5_000 });
-  await expect(banner).toContainText('Reconnecting…');
-
-  // Wait for recovery
-  await expect(banner).toBeHidden({ timeout: 15_000 });
   await expect
     .poll(
       async () =>
-        page.evaluate(async () => {
+        page.evaluate(async (prevPid) => {
           const api = (window as unknown as { vvc: { bridgeStatus: () => Promise<{ pid: number | null; state: string }> } }).vvc;
           const st = await api.bridgeStatus();
-          return st.state === 'running' && st.pid !== null ? st.pid : null;
-        }),
+          return st.state === 'running' && st.pid !== null && st.pid !== prevPid ? st.pid : null;
+        }, oldPid),
       { timeout: 15_000 },
     )
     .toBeGreaterThan(0);
+
   const statusAfter = await page.evaluate(async () => {
     const api = (window as unknown as { vvc: { bridgeStatus: () => Promise<{ pid: number | null; state: string }> } }).vvc;
     return api.bridgeStatus();

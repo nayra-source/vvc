@@ -170,6 +170,7 @@ export function registerIpcHandlers(
     logs: app.getPath('logs'),
     temp: app.getPath('temp'),
     home: app.getPath('home'),
+    videos: app.getPath('videos'),
     platform: process.platform,
     arch: process.arch,
     isPackaged: app.isPackaged,

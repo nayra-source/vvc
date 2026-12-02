@@ -23,6 +23,7 @@ export interface VvcPreloadApi {
     logs: string;
     temp: string;
     home: string;
+    videos?: string;
     platform: string;
     arch: string;
     isPackaged?: boolean;

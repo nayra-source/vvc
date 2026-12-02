@@ -1,8 +1,8 @@
-export type BadgeKind = 'neutral' | 'accent' | 'ok' | 'warn' | 'danger';
+export type BadgeRating = 'great' | 'good';
 
-export function createBadge(text: string, kind: BadgeKind = 'neutral'): HTMLSpanElement {
+export function createBadge(rating: BadgeRating): HTMLSpanElement {
   const span = document.createElement('span');
-  span.className = `vvc-badge vvc-badge--${kind}`;
-  span.textContent = text;
+  span.className = `vvc-badge vvc-badge--${rating}`;
+  span.textContent = rating === 'great' ? 'Great' : 'Good';
   return span;
 }

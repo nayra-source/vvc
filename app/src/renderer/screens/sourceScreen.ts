@@ -1,19 +1,11 @@
 import { client, toMediaUrl } from '../api/client';
 import type { VideoInfo } from '../api/types';
-import type { AppStoreState } from '../state/store';
-import { store } from '../state/store';
-import {
-  createBadge,
-  createButton,
-  createCard,
-  createEmptyState,
-  createField,
-  createMiddleEllipsis,
-  createModal,
-  createSegmentedControl,
-  ToastManager,
-} from '../ui';
-import { renderPasteLinkMode, updatePasteLinkMode } from './sourceDownload';
+import { store, type AppStoreState } from '../state/store';
+import { createButton, type ToastManager } from '../ui';
+import { openDownloadModal } from './sourceDownload';
+
+const recentThumbCache = new Map<string, string>();
+const recentDurationCache = new Map<string, number>();
 
 function fmtDuration(sec: number): string {
   const s = Math.max(0, Math.round(sec));
@@ -22,14 +14,10 @@ function fmtDuration(sec: number): string {
   return `${m}:${String(rem).padStart(2, '0')}`;
 }
 
-function fmtBytes(bytes: number): string {
-  if (bytes < 1024 * 1024) {
-    return `${(bytes / 1024).toFixed(1)} KB`;
-  }
-  if (bytes < 1024 * 1024 * 1024) {
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+function videoDisplayTitle(filePath: string, duration?: number): string {
+  const base = (filePath.split(/[/\\]/).pop() ?? filePath).replace(/\.[^.]+$/, '');
+  const clean = base.replace(/[_-]+/g, ' ').trim() || 'Untitled video';
+  return duration && duration > 0 ? `${clean} - ${fmtDuration(duration)}` : clean;
 }
 
 export async function probeAndLoadVideo(
@@ -40,16 +28,13 @@ export async function probeAndLoadVideo(
   try {
     store.update({ statusMessage: 'Checking video…' });
     const info = await client.videoProbe(videoPath);
+    recentDurationCache.set(info.path, info.duration);
     store.setVideo(info, origin);
 
-    const refreshedSettings = await client.getSettings();
-    refreshedSettings.export.output_dir = null;
-    store.setSettings(refreshedSettings);
-    store.update({ outputDirExists: false, outputDirWritable: false, outputFreeBytes: null });
-
     const tThumb = Math.min(1.0, info.duration / 2);
-    const thumbs = await client.thumbsGet(info.path, [tThumb], 320);
+    const thumbs = await client.thumbsGet(info.path, [tThumb], 480);
     if (thumbs[0]?.path) {
+      recentThumbCache.set(info.path, thumbs[0].path);
       store.update({ videoThumbPath: thumbs[0].path });
     }
     toasts.show(`Loaded ${info.path.split(/[/\\]/).pop() ?? 'video'}`, 'ok');
@@ -57,255 +42,229 @@ export async function probeAndLoadVideo(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     store.update({ statusMessage: 'Probe failed' });
-    toasts.show(`Probe failed: ${msg}`, 'danger');
+    toasts.show(`Could not open video: ${msg}`, 'danger');
     return null;
   }
 }
 
 export function renderSourceScreen(container: HTMLElement, state: AppStoreState, toasts: ToastManager): void {
-  const prevScroll = container.scrollTop;
-  const wrap = document.createElement('div');
-  wrap.className = 'src-layout';
+  const screen = document.createElement('div');
+  screen.className = 'screen-add';
 
-  const modeSwitch = createSegmentedControl({
-    label: 'Source mode',
-    options: [
-      { value: 'file', label: 'Open file' },
-      { value: 'link', label: 'Paste link' },
-    ],
-    value: state.download.sourceMode,
-    onChange: (val) => {
-      const next = val === 'link' ? 'link' : 'file';
-      store.updateDownload({ sourceMode: next });
-      void client.api().setUiPrefs({ download_source_mode: next });
-    },
+  // 1. Dashed Drop Zone (UI_SPEC.md section 4.1)
+  const dropZone = document.createElement('div');
+  dropZone.className = 'drop-zone';
+  dropZone.setAttribute('role', 'region');
+  dropZone.setAttribute('aria-label', 'Drop a video here or paste a link');
+
+  const uploadIcon = document.createElement('div');
+  uploadIcon.className = 'drop-zone__icon';
+  uploadIcon.innerHTML = `
+    <svg viewBox="0 0 80 80" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <path d="M40 50V16M40 16L26 30M40 16L54 30" stroke="currentColor" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M16 48V58C16 61.3137 18.6863 64 22 64H58C61.3137 64 64 61.3137 64 58V48" stroke="currentColor" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+  `;
+
+  const title = document.createElement('h1');
+  title.className = 't-hero drop-zone__title';
+  title.textContent = 'Drop a video here';
+
+  const subtitle = document.createElement('p');
+  subtitle.className = 't-subtitle drop-zone__subtitle';
+  subtitle.textContent = 'or paste a link from YouTube, TikTok or Instagram';
+
+  // Link input bar
+  const linkBar = document.createElement('div');
+  linkBar.className = 'link-bar';
+  linkBar.addEventListener('click', (e) => e.stopPropagation());
+
+  const urlInput = document.createElement('input');
+  urlInput.type = 'url';
+  urlInput.id = 'dl-url-input';
+  urlInput.className = 'link-bar__input';
+  urlInput.placeholder = 'Paste a link to your video...';
+  urlInput.value = state.download.url;
+  urlInput.setAttribute('aria-label', 'Video link URL');
+  urlInput.addEventListener('input', () => {
+    store.updateDownload({ url: urlInput.value });
   });
-  modeSwitch.el.id = 'src-mode-switch';
-  wrap.append(modeSwitch.el);
-
-  if (state.download.sourceMode === 'link') {
-    if (updatePasteLinkMode(container, state, toasts)) {
-      return;
+  urlInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && urlInput.value.trim()) {
+      e.preventDefault();
+      void openDownloadModal(urlInput.value.trim(), toasts);
     }
-    const linkWrap = document.createElement('div');
-    linkWrap.className = 'stack-md';
-    renderPasteLinkMode(linkWrap, state, toasts);
-    wrap.append(linkWrap);
-    container.replaceChildren(wrap);
-    container.scrollTop = prevScroll;
-    return;
-  }
+  });
 
-  if (!state.video) {
-    const emptyCard = createCard({ className: 'src-empty-card' });
-    const empty = createEmptyState({
-      iconName: 'file-video',
-      title: 'Open a video to get started',
-      description: 'Select an MP4, MOV, MKV, AVI, or WebM file. Everything runs locally on your machine.',
-      actionLabel: 'Open Video…',
-      onAction: () => {
-        void (async () => {
-          const picked = await client.api().openVideoDialog();
-          if (picked) {
-            await probeAndLoadVideo(picked, toasts);
+  const pasteBtn = createButton({
+    label: 'Paste',
+    variant: 'sm',
+    id: 'btn-paste-link',
+    onClick: () => {
+      void (async () => {
+        let text = '';
+        try {
+          text = (await client.api().clipboardRead()).trim();
+        } catch {
+          try {
+            text = (await navigator.clipboard.readText()).trim();
+          } catch {
+            text = '';
           }
-        })();
-      },
-    });
-
-    const pathRow = document.createElement('div');
-    pathRow.className = 'src-path-row';
-    const pathField = createField({
-      label: 'Or enter video file path',
-      placeholder: '/path/to/video.mp4',
-    });
-    pathField.input.id = 'src-path-input';
-    const loadBtn = createButton({
-      label: 'Load',
-      variant: 'secondary',
-      onClick: () => {
-        const val = pathField.input.value.trim();
-        if (!val) {
-          pathField.setError('Enter a valid file path');
-        } else if (/^https?:\/\//i.test(val)) {
-          pathField.setError('This looks like a web link — use the Paste link tab to download it.');
+        }
+        if (text) {
+          urlInput.value = text;
+          store.updateDownload({ url: text });
+          urlInput.focus();
         } else {
-          void probeAndLoadVideo(val, toasts);
+          toasts.show('Clipboard is empty', 'info');
         }
-      },
-    });
-    pathField.input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        loadBtn.el.click();
-      }
-    });
-    pathRow.append(pathField.el, loadBtn.el);
-    emptyCard.body.append(empty, pathRow);
+      })();
+    },
+  });
 
-    const recentsCard = createCard({ title: 'Recent Videos', subtitle: 'Up to 8 recently opened files' });
-    const recents = (state.settings?.recent_videos ?? []).slice(0, 8);
-    if (recents.length === 0) {
-      const none = document.createElement('p');
-      none.className = 'vvc-field-helper';
-      none.textContent = 'No recent videos yet.';
-      recentsCard.body.appendChild(none);
-    } else {
-      recents.forEach((p) => {
-        const row = document.createElement('div');
-        row.className = 'src-recent-row';
-        const name = p.split(/[/\\]/).pop() ?? p;
-        const label = createMiddleEllipsis(name, 48);
-        label.title = p;
-        const openBtn = createButton({
-          label: 'Open',
-          variant: 'ghost',
-          size: 'sm',
-          onClick: () => void probeAndLoadVideo(p, toasts),
-        });
-        row.append(label, openBtn.el);
-        recentsCard.body.appendChild(row);
-      });
+  const downloadBtn = createButton({
+    label: 'Download',
+    variant: 'sm',
+    id: 'btn-download-link',
+    onClick: () => {
+      const target = urlInput.value.trim();
+      if (!target) {
+        toasts.show('Paste a video link first', 'warn');
+        urlInput.focus();
+        return;
+      }
+      void openDownloadModal(target, toasts);
+    },
+  });
+
+  linkBar.append(urlInput, pasteBtn.el, downloadBtn.el);
+  dropZone.append(uploadIcon, title, subtitle, linkBar);
+
+  if (state.video) {
+    const selectedNote = document.createElement('div');
+    selectedNote.className = 'drop-zone__selected';
+    selectedNote.textContent = `Selected: ${videoDisplayTitle(state.video.path, state.video.duration)}`;
+    dropZone.appendChild(selectedNote);
+  }
+
+  // Click drop zone to choose a local file
+  dropZone.addEventListener('click', () => {
+    void (async () => {
+      const picked = await client.api().openVideoDialog();
+      if (picked) {
+        await probeAndLoadVideo(picked, toasts);
+      }
+    })();
+  });
+
+  // Drag & drop support
+  dropZone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    dropZone.classList.add('is-dragover');
+  });
+  dropZone.addEventListener('dragleave', () => {
+    dropZone.classList.remove('is-dragover');
+  });
+  dropZone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropZone.classList.remove('is-dragover');
+    const file = e.dataTransfer?.files?.[0] as (File & { path?: string }) | undefined;
+    if (file?.path) {
+      void probeAndLoadVideo(file.path, toasts);
     }
-
-    wrap.append(emptyCard.el, recentsCard.el);
-    container.replaceChildren(wrap);
-    container.scrollTop = prevScroll;
-    return;
-  }
-
-  // Probed view
-  const v = state.video;
-  const filename = v.path.split(/[/\\]/).pop() ?? v.path;
-
-  const mediaCard = createCard({ title: 'Selected Video', subtitle: 'Inspected container & stream metadata' });
-  const mediaGrid = document.createElement('div');
-  mediaGrid.className = 'src-media-grid';
-
-  const thumbBox = document.createElement('div');
-  thumbBox.className = 'src-thumb-box';
-  if (state.videoThumbPath) {
-    const img = document.createElement('img');
-    img.src = toMediaUrl(state.videoThumbPath);
-    img.alt = filename;
-    thumbBox.appendChild(img);
-  } else {
-    thumbBox.textContent = 'Preview';
-  }
-
-  const metaCol = document.createElement('div');
-  metaCol.className = 'src-meta-col';
-
-  const topRow = document.createElement('div');
-  topRow.className = 'src-meta-top';
-  const nameEl = createMiddleEllipsis(filename, 44, 'src-video-name');
-  nameEl.id = 'src-video-name';
-  const changeBtn = createButton({
-    label: 'Change Video…',
-    variant: 'secondary',
-    size: 'sm',
-    iconName: 'folder',
-    onClick: () => {
-      void (async () => {
-        const picked = await client.api().openVideoDialog();
-        if (picked) {
-          await probeAndLoadVideo(picked, toasts);
-        }
-      })();
-    },
   });
-  topRow.append(nameEl, changeBtn.el);
 
-  const badges = document.createElement('div');
-  badges.className = 'ks-row';
-  badges.append(
-    createBadge(fmtDuration(v.duration), 'accent'),
-    createBadge(`${v.width}×${v.height}`, 'neutral'),
-    createBadge(`${v.fps.toFixed(1)} fps`, 'neutral'),
-    createBadge(fmtBytes(v.size_bytes), 'neutral'),
-  );
-  badges.id = 'src-meta-badges';
-
-  const codecLine = document.createElement('div');
-  codecLine.className = 'vvc-field-helper mono';
-  const audioPart = v.has_audio ? (v.audio_codec ?? 'audio') : 'no audio';
-  const rotPart = v.rotation ? ` · ${v.rotation}°` : '';
-  codecLine.textContent = `${v.video_codec.toUpperCase()} · ${audioPart}${rotPart}`;
-
-  metaCol.append(topRow, badges, codecLine);
-  mediaGrid.append(thumbBox, metaCol);
-  mediaCard.body.appendChild(mediaGrid);
-
-  // Hardware Summary Card
-  const hwCard = createCard({ title: 'Hardware & Diagnostics' });
-  const hwText = document.createElement('p');
-  hwText.className = 'vvc-field-helper';
-  hwText.textContent = state.hardware
-    ? `Video Export: ${state.hardware.h264_encoder.name} (${state.hardware.h264_encoder.hardware ? 'Hardware' : 'CPU'}) · Whisper: ${state.hardware.whisper_device} (${state.hardware.whisper_compute})`
-    : 'Checking hardware…';
-
-  const hwActions = document.createElement('div');
-  hwActions.className = 'ks-row';
-  const selfTestBtn = createButton({
-    label: 'Run Self-Test',
-    variant: 'secondary',
-    size: 'sm',
-    iconName: 'sliders',
-    onClick: () => {
-      void (async () => {
-        const rep = await client.runSelfTest();
-        const pre = document.createElement('pre');
-        pre.className = 'mono src-selftest-pre';
-        pre.textContent = rep.formatted;
-        const modal = createModal({
-          title: rep.ok ? 'System Check Passed' : 'System Check Issues',
-          body: pre,
-          actions: [
-            createButton({
-              label: 'Copy Report',
-              variant: 'secondary',
-              iconName: 'copy',
-              onClick: () => {
-                void client.api().clipboardWrite(rep.formatted);
-                toasts.show('Report copied', 'ok');
-              },
-            }).el,
-            createButton({ label: 'Close', variant: 'primary', onClick: () => modal.close() }).el,
-          ],
-        });
-        modal.open();
-      })();
-    },
-  });
-  const logsBtn = createButton({
-    label: 'Open Logs',
-    variant: 'ghost',
-    size: 'sm',
-    iconName: 'external-link',
-    onClick: () => {
-      if (state.dirs?.logs) {
-        void client.api().openPath(state.dirs.logs);
-      }
-    },
-  });
-  hwActions.append(selfTestBtn.el, logsBtn.el);
-  hwCard.body.append(hwText, hwActions);
-
-  // Footer CTA
-  const footer = document.createElement('div');
-  footer.className = 'src-footer';
-  const canContinue = Boolean(state.video);
-  const contBtn = createButton({
-    label: 'Continue to Analyze →',
+  // 2. Primary CTA (UI_SPEC.md section 4.2)
+  const ctaWrap = document.createElement('div');
+  ctaWrap.className = 'add-cta-wrap';
+  const createBtn = createButton({
+    label: 'Create my clips',
     variant: 'primary',
-    size: 'lg',
-    disabled: !canContinue,
-    disabledReason: 'Open a video first',
-    onClick: () => store.setWorkspace('analyze'),
+    id: 'btn-create-clips',
+    disabled: !state.video || state.activeTask !== null,
+    onClick: () => {
+      const v = store.getState().video;
+      if (!v) return;
+      store.setWorkspace('analyze');
+      void client.analysisStart(v.path).catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        toasts.show(`Could not start analysis: ${msg}`, 'danger');
+      });
+    },
   });
-  contBtn.el.id = 'src-continue-analyze';
-  footer.appendChild(contBtn.el);
+  ctaWrap.appendChild(createBtn.el);
 
-  wrap.append(mediaCard.el, hwCard.el, footer);
-  container.replaceChildren(wrap);
-  container.scrollTop = prevScroll;
+  screen.append(dropZone, ctaWrap);
+
+  // 3. Recent videos (UI_SPEC.md section 4.3)
+  const recentPaths = (state.settings?.recent_videos ?? []).slice(0, 3);
+  if (recentPaths.length > 0) {
+    const recentSection = document.createElement('section');
+    recentSection.className = 'recent-section';
+    recentSection.setAttribute('aria-label', 'Recent videos');
+
+    const recentHeading = document.createElement('h2');
+    recentHeading.className = 'recent-section__heading';
+    recentHeading.textContent = 'Recent videos';
+
+    const grid = document.createElement('div');
+    grid.className = 'recent-grid';
+
+    recentPaths.forEach((videoPath) => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      const isSelected = state.video?.path === videoPath;
+      card.className = `recent-card${isSelected ? ' is-selected' : ''}`;
+
+      const cachedThumb = recentThumbCache.get(videoPath);
+      if (cachedThumb) {
+        const img = document.createElement('img');
+        img.className = 'recent-card__img';
+        img.src = toMediaUrl(cachedThumb);
+        img.alt = videoDisplayTitle(videoPath);
+        card.appendChild(img);
+      } else {
+        const ph = document.createElement('div');
+        ph.className = 'recent-card__placeholder';
+        card.appendChild(ph);
+
+        void client.thumbsGet(videoPath, [1.0], 480).then((thumbs) => {
+          if (thumbs[0]?.path) {
+            recentThumbCache.set(videoPath, thumbs[0].path);
+            const img = document.createElement('img');
+            img.className = 'recent-card__img';
+            img.src = toMediaUrl(thumbs[0].path);
+            img.alt = videoDisplayTitle(videoPath);
+            ph.replaceWith(img);
+          }
+        }).catch(() => undefined);
+      }
+
+      const overlay = document.createElement('div');
+      overlay.className = 'recent-card__overlay';
+
+      const cardTitle = document.createElement('div');
+      cardTitle.className = 'recent-card__title';
+      cardTitle.textContent = videoDisplayTitle(videoPath, recentDurationCache.get(videoPath));
+
+      const cardAction = document.createElement('div');
+      cardAction.className = 'recent-card__action';
+      cardAction.textContent = isSelected ? 'Selected' : 'Open';
+
+      overlay.append(cardTitle, cardAction);
+      card.appendChild(overlay);
+
+      card.addEventListener('click', () => {
+        void probeAndLoadVideo(videoPath, toasts);
+      });
+
+      grid.appendChild(card);
+    });
+
+    recentSection.append(recentHeading, grid);
+    screen.appendChild(recentSection);
+  }
+
+  container.replaceChildren(screen);
 }

@@ -37,7 +37,7 @@ export async function waitForBridgeReady(page: Page, timeoutMs = 30_000): Promis
         );
       }
       if (st.state === 'running' && st.pid !== null) {
-        await expect(page.locator('#chip-hw-encoder')).toHaveAttribute('data-state', 'ready', { timeout: 10_000 });
+        await expect(page.locator('.app-header')).toBeVisible({ timeout: 10_000 });
         return;
       }
     }

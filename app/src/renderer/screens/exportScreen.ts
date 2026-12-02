@@ -1,609 +1,353 @@
-import { client } from '../api/client';
-import type { ConflictPolicy, ExportPreflightItem, ExportSettings } from '../api/types';
-import { icon, type IconName } from '../icons/sprite';
-import { store, type AppStoreState, type ExportQueueItem } from '../state/store';
+import { client, toMediaUrl } from '../api/client';
+import type { ScoredClip } from '../api/types';
+import { store, type AppStoreState } from '../state/store';
+import { createBadge, createButton, createCheckbox, type ToastManager } from '../ui';
+import { openTrimModal } from '../ui/TrimModal';
 import { plural } from '../utils/format';
-import {
-  createBadge,
-  createButton,
-  createCard,
-  createOutputFolderPicker,
-  createSegmentedControl,
-  createSwitch,
-  ToastManager,
-} from '../ui';
-import { showConflictModal } from './export/conflictModal';
-import { createNamingCard, formatNamingExample, saveUiPrefs } from './export/namingCard';
-import { buildQueuePanel, updateQueuePanel } from './export/queuePanel';
 
-export { updateQueuePanel as updateExportQueue };
+let focusedClipId: number | null = null;
+const clipThumbCache = new Map<string, string>();
 
-interface PreviewCacheEntry {
-  key: string;
-  specText: string;
-  faceHidden: boolean;
-  faceClass: string;
-  faceText: string;
-  frames: Array<{ dataUrl: string; width: number; height: number; outW: number; outH: number } | null>;
-}
-
-let previewClipIdx = 0;
-let previewDebounce: ReturnType<typeof setTimeout> | null = null;
-let previewGen = 0;
-let previewCache: PreviewCacheEntry | null = null;
-
-function aspectIcon(key: string): IconName {
-  if (key.includes('9:16')) return 'aspect-916';
-  if (key.includes('4:5')) return 'aspect-45';
-  if (key.includes('1:1')) return 'aspect-11';
-  if (key.includes('16:9')) return 'aspect-169';
-  return 'crop';
-}
-
-function canEnableFaceAware(exp: ExportSettings): boolean {
-  const vertOrSq = exp.aspect === '9:16 Vertical' || exp.aspect === '4:5 Vertical' || exp.aspect === '1:1 Square';
-  return vertOrSq && exp.fit === 'Crop to fill';
-}
-
-async function saveExportPatch(patch: Partial<ExportSettings>): Promise<void> {
-  const cur = store.getState().settings;
-  if (!cur) {
-    return;
-  }
-  const next = structuredClone(cur);
-  next.export = { ...next.export, ...patch };
-  const inMemoryOutDir = next.export.output_dir;
-  store.setSettings(next);
-  const saved = await client.setSettings(next);
-  saved.export.output_dir = inMemoryOutDir;
-  store.setSettings(saved);
-}
-
-function fmtTimecode(sec: number): string {
-  const s = Math.max(0, Math.floor(sec));
+function fmtDuration(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
   const m = Math.floor(s / 60);
-  const r = s % 60;
-  return `${m}:${String(r).padStart(2, '0')}`;
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, '0')}`;
 }
 
-function buildInitialQueue(state: AppStoreState): ExportQueueItem[] {
-  const exp = state.settings?.export;
-  const stem = (state.video?.path.split(/[/\\]/).pop() ?? 'source.mp4').replace(/\.[^.]+$/, '');
-  const approved = state.clips.filter((c) => c.approved);
-  const ext = exp?.ext ?? '.mp4';
-  const naming = state.uiPrefs.naming;
-  const width = Math.max(2, String(Math.max(1, approved.length)).length);
+function splitHookWords(clip: ScoredClip): { lead: string; accent: string } {
+  const raw = (clip.hook_text || clip.text || 'WATCH THIS').trim();
+  const words = raw.split(/\s+/).slice(0, 6);
+  if (words.length <= 1) {
+    return { lead: '', accent: words[0] ?? 'THIS' };
+  }
+  const last = words[words.length - 1] ?? '';
+  return { lead: words.slice(0, -1).join(' '), accent: last };
+}
 
-  return approved.map((c, idx) => {
-    const rank = idx + 1;
-    let filename: string;
-    if (naming.advanced_enabled) {
-      const tpl = naming.advanced_template.trim() || 'score_{score}_{stem}_{rank:02d}';
-      filename =
-        tpl
-          .replace(/\{score(?::[^}]*)?\}/g, String(c.final_score).padStart(2, '0'))
-          .replace(/\{stem\}/g, stem)
-          .replace(/\{rank:0*(\d+)d\}/g, (_m, w) => String(rank).padStart(Number(w), '0'))
-          .replace(/\{rank\}/g, String(rank))
-          .replace(/\{id\}/g, String(c.id)) + ext;
-    } else {
-      const parts: string[] = [];
-      if (naming.add_score_prefix) parts.push(`score_${String(c.final_score).padStart(2, '0')}`);
-      parts.push(naming.base_name.trim() || 'Clip');
-      if (naming.add_source_stem) parts.push(stem);
-      parts.push(String(rank).padStart(width, '0'));
-      filename = `${parts.join('_')}${ext}`;
+function buildHookMarkup(lead: string, accent: string, accentClass: string): DocumentFragment {
+  const frag = document.createDocumentFragment();
+  if (lead) {
+    frag.appendChild(document.createTextNode(`${lead} `));
+  }
+  const span = document.createElement('span');
+  span.className = accentClass;
+  span.textContent = accent;
+  frag.appendChild(span);
+  return frag;
+}
+
+async function resolveDefaultExportDir(state: AppStoreState): Promise<string | null> {
+  const existing = state.settings?.export.output_dir;
+  if (existing) {
+    return existing;
+  }
+  let targetDir = '';
+  try {
+    const paths = await client.api().appPaths();
+    const sep = paths.platform === 'win32' ? '\\' : '/';
+    const base = paths.videos || paths.home;
+    if (base) {
+      targetDir = `${base.replace(/[/\\]+$/, '')}${sep}Viral Clips`;
+      await client.api().mkdir(targetDir);
+      const check = await client.api().diskSpace(targetDir);
+      if (check.exists && check.writable) {
+        return targetDir;
+      }
     }
-    return {
-      clipId: c.id,
-      rank,
-      filename,
-      duration: Math.max(0.1, c.end - c.start),
-      status: 'pending',
-      encoder: '',
-      seconds: null,
-      error: null,
-      notes: [],
-      path: null,
-    };
-  });
+  } catch {
+    // Fall back to folder dialog below
+  }
+  const picked = await client.api().chooseFolderDialog(targetDir || undefined);
+  return picked;
 }
 
 export function renderExportScreen(container: HTMLElement, state: AppStoreState, toasts: ToastManager): void {
-  const prevLeft = container.querySelector<HTMLElement>('#export-left-col')?.scrollTop ?? 0;
-  const prevRight = container.querySelector<HTMLElement>('#export-right-col')?.scrollTop ?? 0;
-
-  const exp = state.settings?.export;
-  const catalog = state.catalog;
-  if (!exp || !catalog) {
-    return;
+  const clips = state.clips;
+  if (focusedClipId === null || !clips.some((c) => c.id === focusedClipId)) {
+    focusedClipId = clips[0]?.id ?? null;
   }
 
-  const busy = state.activeTask !== null;
-  const approved = state.clips.filter((c) => c.approved);
-  const layout = document.createElement('div');
-  layout.className = 'an-two-col';
+  const screen = document.createElement('div');
+  screen.className = 'screen-export';
 
-  // ================= LEFT COLUMN (Settings) =================
+  const body = document.createElement('div');
+  body.className = 'export-body';
+
+  // Left column: Heading + 2-column clip grid
   const left = document.createElement('div');
-  left.className = 'an-col';
-  left.id = 'export-left-col';
-  left.tabIndex = 0;
-  left.setAttribute('aria-label', 'Export settings');
+  left.className = 'export-left';
 
-  // 1. Destination
-  const cardDest = createCard({ title: 'Destination' });
-  const folderPicker = createOutputFolderPicker({
-    state,
-    toasts,
-    inputId: 'exp-output-input',
-    browseBtnId: 'exp-browse-output',
-    readoutId: 'exp-disk-readout',
-  });
-  cardDest.body.appendChild(folderPicker);
+  const heading = document.createElement('h1');
+  heading.className = 't-page-title export-heading';
+  heading.textContent = `${clips.length} ${clips.length === 1 ? 'clip is' : 'clips are'} ready`;
 
-  // 1b. File Name Card (R9) + Preflight (R10)
-  let latestPreflight: ExportPreflightItem[] = [];
-  const namingCard = createNamingCard(state, (items) => {
-    latestPreflight = items;
-  });
-  // Keep helper reference used for future extensions
-  void formatNamingExample;
+  const subtitle = document.createElement('p');
+  subtitle.className = 't-subtitle export-subtitle';
+  subtitle.textContent = 'We found the most shareable moments for you';
 
-  // 2. Format, Quality & Mode
-  const cardFmt = createCard({ title: 'Format & Quality' });
-  const segFmt = createSegmentedControl({
-    label: 'Container Format',
-    options: catalog.formats.map((f) => ({ value: f.ext, label: f.label })),
-    value: exp.ext,
-    onChange: (val) => void saveExportPatch({ ext: val }),
-  });
-  const fmtDesc = document.createElement('div');
-  fmtDesc.className = 'vvc-field-helper';
-  fmtDesc.textContent = catalog.formats.find((f) => f.ext === exp.ext)?.desc ?? '';
+  const grid = document.createElement('div');
+  grid.className = 'clip-grid';
 
-  const segQual = createSegmentedControl({
-    label: 'Quality',
-    options: catalog.quality_levels.map((lbl, idx) => ({ value: String(idx), label: lbl.split(' - ')[0] ?? lbl })),
-    value: String(exp.quality),
-    onChange: (val) => void saveExportPatch({ quality: Number(val) }),
-  });
-  const qualDesc = document.createElement('div');
-  qualDesc.className = 'vvc-field-helper';
-  qualDesc.textContent = 'Higher quality increases file size and encode time.';
+  clips.forEach((clip) => {
+    const card = document.createElement('div');
+    card.className = `clip-card${clip.id === focusedClipId ? ' is-focused' : ''}`;
+    card.tabIndex = 0;
+    card.setAttribute('role', 'button');
+    card.setAttribute('aria-label', `Preview clip ${clip.rank}`);
 
-  const segMode = createSegmentedControl({
-    label: 'Cut mode',
-    options: [
-      { value: 'precise', label: 'Precise (Re-encode)' },
-      { value: 'copy', label: 'Fast copy' },
-    ],
-    value: exp.fast_copy ? 'copy' : 'precise',
-    onChange: (val) => void saveExportPatch({ fast_copy: val === 'copy' }),
-  });
-  const modeDesc = document.createElement('div');
-  modeDesc.className = 'vvc-field-helper';
-  modeDesc.textContent = 'Precise re-encodes for frame-accurate cuts; Fast copy is instant but keyframe-aligned.';
+    // Thumbnail (9:16)
+    const thumbWrap = document.createElement('div');
+    thumbWrap.className = 'clip-card__thumb';
 
-  const needsReencode = exp.aspect !== 'Original' || exp.captions;
-  if (exp.fast_copy && needsReencode) {
-    const modeNote = document.createElement('div');
-    modeNote.className = 'vvc-switch-reason';
-    modeNote.textContent = exp.captions
-      ? 'Burning captions requires re-encoding; Precise mode will be used.'
-      : 'Reframing aspect ratio requires re-encoding; Precise mode will be used.';
-    cardFmt.body.append(segFmt.el, fmtDesc, segQual.el, qualDesc, segMode.el, modeDesc, modeNote);
-  } else {
-    cardFmt.body.append(segFmt.el, fmtDesc, segQual.el, qualDesc, segMode.el, modeDesc);
-  }
-
-  const encName = state.hardware?.h264_encoder.name ?? 'libx264';
-  const swHw = createSwitch({
-    label: `Hardware Encoder (${encName})`,
-    helper: state.hardware?.h264_encoder.hardware ? 'GPU-accelerated encoding available' : 'Software CPU encoding',
-    checked: exp.use_hw_encoder,
-    onChange: (checked) => void saveExportPatch({ use_hw_encoder: checked }),
-  });
-  cardFmt.body.appendChild(swHw.el);
-
-  // 3. Framing
-  const cardFrame = createCard({ title: 'Framing & Aspect Ratio' });
-  const aspectGrid = document.createElement('div');
-  aspectGrid.className = 'exp-aspect-grid';
-  catalog.aspects.forEach((a) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `exp-aspect-btn ${exp.aspect === a.key ? 'is-selected' : ''}`;
-    btn.dataset.aspectKey = a.key;
-    btn.title = a.hint;
-    const lbl = document.createElement('span');
-    lbl.textContent = a.key.split(' ')[0] ?? a.key;
-    btn.append(icon(aspectIcon(a.key), 18), lbl);
-    btn.addEventListener('click', () => void saveExportPatch({ aspect: a.key }));
-    aspectGrid.appendChild(btn);
-  });
-
-  const segFit = createSegmentedControl({
-    label: 'Fit Mode',
-    options: catalog.fit_modes.map((m) => ({ value: m.key, label: m.key })),
-    value: exp.fit,
-    onChange: (val) => void saveExportPatch({ fit: val }),
-  });
-
-  const segRes = createSegmentedControl({
-    label: 'Output Resolution',
-    options: catalog.resolution_presets.map((r) => ({ value: String(r.height), label: r.label })),
-    value: String(exp.output_height),
-    onChange: (val) => void saveExportPatch({ output_height: Number(val) }),
-  });
-
-  const faceAllowed = canEnableFaceAware(exp);
-  const faceBackend = state.analysis?.signals.face_track.face_backend ?? 'none';
-  let faceReason = '';
-  if (!faceAllowed) {
-    faceReason = 'Needs vertical/square + Crop to fill';
-  } else if (state.analysis && faceBackend === 'none') {
-    faceReason = 'No face detector found';
-  }
-
-  const swFace = createSwitch({
-    label: 'Smart Face Tracking',
-    helper: 'Follows speaker face smoothly across the frame',
-    checked: exp.face_aware,
-    disabled: !faceAllowed,
-    disabledReason: faceReason,
-    onChange: (checked) => void saveExportPatch({ face_aware: checked }),
-  });
-  swFace.el.id = 'exp-face-switch';
-  cardFrame.body.append(aspectGrid, segFit.el, segRes.el, swFace.el);
-
-  // 4. Captions Summary (read-only; customisation lives in Review -> Captions)
-  const cardCap = createCard({ title: 'Captions' });
-  const hasSubs = state.hardware?.has_subtitles_filter ?? true;
-  const capRow = document.createElement('div');
-  capRow.className = 'ks-row';
-  const posCap = exp.caption_style.position.charAt(0).toUpperCase() + exp.caption_style.position.slice(1).toLowerCase();
-  const sizePct = `${(exp.caption_style.size_ratio * 100).toFixed(1)}%`;
-  const capSummaryText = !hasSubs
-    ? 'Captions unavailable on this system'
-    : exp.captions
-      ? `On · ${posCap} · ${sizePct} · ${exp.caption_style.uppercase ? 'Uppercase' : 'Mixed case'}`
-      : 'Off';
-  const capBadge = createBadge(capSummaryText, !hasSubs ? 'warn' : exp.captions ? 'accent' : 'neutral');
-  capBadge.id = 'exp-captions-summary';
-  const customizeBtn = createButton({
-    label: 'Customize in Review',
-    variant: 'ghost',
-    size: 'sm',
-    onClick: () => {
-      store.update({ reviewInspectorTab: 'captions' });
-      store.setWorkspace('review');
-    },
-  });
-  customizeBtn.el.id = 'exp-customize-captions';
-  capRow.append(capBadge, customizeBtn.el);
-  cardCap.body.appendChild(capRow);
-
-  // Existing files policy card (R10)
-  const cardConflict = createCard({ title: 'Existing Files' });
-  const segConflict = createSegmentedControl({
-    label: 'When files already exist',
-    options: [
-      { value: 'ask', label: 'Ask every time' },
-      { value: 'replace', label: 'Replace' },
-      { value: 'keep_both', label: 'Keep both' },
-      { value: 'skip', label: 'Skip' },
-    ],
-    value: state.uiPrefs.conflict_policy,
-    onChange: (val) => saveUiPrefs({ conflict_policy: val as ConflictPolicy }),
-  });
-  cardConflict.body.appendChild(segConflict.el);
-
-  left.append(cardDest.el, namingCard, cardFmt.el, cardFrame.el, cardCap.el, cardConflict.el);
-
-  // ================= RIGHT COLUMN (Preview, Action, Queue, Summary) =================
-  const right = document.createElement('div');
-  right.className = 'an-col exp-right';
-  right.id = 'export-right-col';
-  right.tabIndex = 0;
-  right.setAttribute('aria-label', 'Export preview and queue');
-
-  // 1. Live Output Preview (R17, R18)
-  const cardPrev = createCard({ title: 'Live Output Preview' });
-  const prevClips = approved.length > 0 ? approved : state.clips;
-  if (previewClipIdx >= prevClips.length) previewClipIdx = 0;
-  const activeClip = prevClips[previewClipIdx];
-
-  const navRow = document.createElement('div');
-  navRow.className = 'ks-row';
-  const prevBtn = createButton({
-    label: '',
-    ariaLabel: 'Previous clip',
-    iconName: 'step-back',
-    variant: 'ghost',
-    size: 'sm',
-    disabled: prevClips.length <= 1,
-    onClick: () => {
-      previewClipIdx = (previewClipIdx - 1 + prevClips.length) % prevClips.length;
-      renderExportScreen(container, store.getState(), toasts);
-    },
-  });
-  prevBtn.el.id = 'exp-prev-clip';
-  const clipCountLbl = document.createElement('span');
-  clipCountLbl.className = 'vvc-field-helper mono';
-  clipCountLbl.id = 'exp-clip-counter';
-  clipCountLbl.textContent = prevClips.length > 0 ? `Clip ${previewClipIdx + 1} of ${prevClips.length}` : 'No clips';
-  const nextBtn = createButton({
-    label: '',
-    ariaLabel: 'Next clip',
-    iconName: 'step-forward',
-    variant: 'ghost',
-    size: 'sm',
-    disabled: prevClips.length <= 1,
-    onClick: () => {
-      previewClipIdx = (previewClipIdx + 1) % prevClips.length;
-      renderExportScreen(container, store.getState(), toasts);
-    },
-  });
-  nextBtn.el.id = 'exp-next-clip';
-  const specChip = createBadge('Calculating…', 'accent');
-  specChip.id = 'exp-preview-spec';
-  navRow.append(prevBtn.el, clipCountLbl, nextBtn.el, specChip);
-
-  cardPrev.el.tabIndex = 0;
-  cardPrev.el.addEventListener('keydown', (ev) => {
-    if (prevClips.length <= 1) return;
-    if (ev.key === 'ArrowLeft') {
-      ev.preventDefault();
-      previewClipIdx = (previewClipIdx - 1 + prevClips.length) % prevClips.length;
-      renderExportScreen(container, store.getState(), toasts);
-    } else if (ev.key === 'ArrowRight') {
-      ev.preventDefault();
-      previewClipIdx = (previewClipIdx + 1) % prevClips.length;
-      renderExportScreen(container, store.getState(), toasts);
-    }
-  });
-
-  const faceReasonEl = document.createElement('div');
-  faceReasonEl.id = 'exp-face-reason';
-  faceReasonEl.className = 'exp-face-reason exp-face-reason--ok';
-  faceReasonEl.hidden = true;
-
-  const strip = document.createElement('div');
-  strip.className = 'exp-preview-strip';
-  const frameImgs: HTMLImageElement[] = [];
-  const frameCaps: HTMLElement[] = [];
-  const timesForClip = activeClip
-    ? [activeClip.start, (activeClip.start + activeClip.end) / 2, Math.max(activeClip.start, activeClip.end - 0.2)]
-    : [0, 0, 0];
-  ['Start', 'Middle', 'End'].forEach((lbl, idx) => {
-    const cell = document.createElement('div');
-    cell.className = 'exp-preview-cell';
-    const cap = document.createElement('span');
-    cap.className = 'vvc-field-helper mono';
-    cap.textContent = activeClip ? `${lbl} · ${fmtTimecode(timesForClip[idx] ?? 0)}` : lbl;
-    frameCaps.push(cap);
-    const img = document.createElement('img');
-    img.alt = `${lbl} preview frame`;
-    frameImgs.push(img);
-    cell.append(cap, img);
-    strip.appendChild(cell);
-  });
-  cardPrev.body.append(navRow, faceReasonEl, strip);
-
-  if (activeClip && state.video) {
-    const cacheKey = `${state.video.path}|${activeClip.id}|${activeClip.start}|${activeClip.end}|${exp.aspect}|${exp.fit}|${exp.face_aware}|${exp.output_height}|${encName}`;
-    if (previewCache && previewCache.key === cacheKey) {
-      specChip.textContent = previewCache.specText;
-      faceReasonEl.hidden = previewCache.faceHidden;
-      faceReasonEl.className = previewCache.faceClass;
-      faceReasonEl.textContent = previewCache.faceText;
-      previewCache.frames.forEach((f, i) => {
-        const img = frameImgs[i];
-        if (f && img) {
-          img.src = f.dataUrl;
-          img.dataset.w = String(f.width);
-          img.dataset.h = String(f.height);
-          if (f.outW > 0 && f.outH > 0) {
-            img.style.aspectRatio = `${f.outW} / ${f.outH}`;
-          }
+    const thumbKey = `${state.video?.path ?? ''}:${clip.id}:${clip.start.toFixed(1)}`;
+    const cachedThumb = clipThumbCache.get(thumbKey);
+    if (cachedThumb) {
+      const img = document.createElement('img');
+      img.className = 'clip-card__thumb-img';
+      img.src = toMediaUrl(cachedThumb);
+      img.alt = `Clip ${clip.rank}`;
+      thumbWrap.appendChild(img);
+    } else if (state.video) {
+      const mid = clip.start + (clip.end - clip.start) / 2;
+      void client.thumbsGet(state.video.path, [mid], 320).then((res) => {
+        if (res[0]?.path) {
+          clipThumbCache.set(thumbKey, res[0].path);
+          const img = document.createElement('img');
+          img.className = 'clip-card__thumb-img';
+          img.src = toMediaUrl(res[0].path);
+          img.alt = `Clip ${clip.rank}`;
+          thumbWrap.prepend(img);
         }
-      });
-    } else {
-      if (previewDebounce) clearTimeout(previewDebounce);
-      const gen = ++previewGen;
-      previewDebounce = setTimeout(() => {
-        void (async () => {
-          try {
-            const ref = await client.reframePreview({
-              aspect: exp.aspect,
-              fit: exp.fit,
-              face_aware: exp.face_aware,
-              output_height: exp.output_height,
-              t0: activeClip.start,
-              t1: activeClip.end,
-            });
-            if (gen !== previewGen) return;
-            const specText = `${ref.out_w}×${ref.out_h} · ${exp.aspect} · ${exp.fit} · ${encName}`;
-            specChip.textContent = specText;
-
-            let faceHidden = true;
-            let faceClass = 'exp-face-reason exp-face-reason--ok';
-            let faceText = '';
-            if (exp.face_aware && canEnableFaceAware(exp) && ref.face_presence_pct !== null) {
-              faceHidden = false;
-              if (ref.face_presence_pct < 10) {
-                faceClass = 'exp-face-reason exp-face-reason--warn';
-                faceText = `Faces found in only ${ref.face_presence_pct}% of this clip. A centred crop will be used.`;
-              } else {
-                faceClass = 'exp-face-reason exp-face-reason--ok';
-                faceText = `Face tracking on · faces in ${ref.face_presence_pct}% of this clip`;
-              }
-            }
-            faceReasonEl.hidden = faceHidden;
-            faceReasonEl.className = faceClass;
-            faceReasonEl.textContent = faceText;
-
-            const cachedFrames: PreviewCacheEntry['frames'] = [null, null, null];
-            const times = [activeClip.start, (activeClip.start + activeClip.end) / 2, Math.max(activeClip.start, activeClip.end - 0.2)];
-            for (let i = 0; i < times.length; i += 1) {
-              const res = await client.frameGet({ path: state.video!.path, t: times[i]!, max_width: 360, vf_prefix: ref.vf_prefix });
-              if (gen !== previewGen) return;
-              if (res.data_url && frameImgs[i]) {
-                frameImgs[i]!.src = res.data_url;
-                frameImgs[i]!.dataset.w = String(res.width);
-                frameImgs[i]!.dataset.h = String(res.height);
-                if (ref.out_w > 0 && ref.out_h > 0) {
-                  frameImgs[i]!.style.aspectRatio = `${ref.out_w} / ${ref.out_h}`;
-                }
-                cachedFrames[i] = {
-                  dataUrl: res.data_url,
-                  width: res.width,
-                  height: res.height,
-                  outW: ref.out_w,
-                  outH: ref.out_h,
-                };
-              }
-            }
-            previewCache = {
-              key: cacheKey,
-              specText,
-              faceHidden,
-              faceClass,
-              faceText,
-              frames: cachedFrames,
-            };
-          } catch {
-            // Ignore preview errors
-          }
-        })();
-      }, 180);
+      }).catch(() => undefined);
     }
+
+    const thumbOverlay = document.createElement('div');
+    thumbOverlay.className = 'clip-card__thumb-overlay';
+    const hookEl = document.createElement('div');
+    hookEl.className = 'clip-card__hook';
+    const { lead, accent } = splitHookWords(clip);
+    hookEl.appendChild(buildHookMarkup(lead, accent, 'clip-card__hook-accent'));
+    thumbOverlay.appendChild(hookEl);
+    thumbWrap.appendChild(thumbOverlay);
+
+    // Right column: duration, badge, checkbox, Trim
+    const meta = document.createElement('div');
+    meta.className = 'clip-card__meta';
+
+    const dur = document.createElement('div');
+    dur.className = 'clip-card__duration';
+    dur.textContent = fmtDuration(clip.end - clip.start);
+
+    const badge = createBadge(clip.final_score >= 70 ? 'great' : 'good');
+
+    const cb = createCheckbox({
+      checked: clip.approved,
+      ariaLabel: `Select clip ${clip.rank} for download`,
+      onChange: (checked) => {
+        const nextClips = store.getState().clips.map((c) =>
+          c.id === clip.id ? { ...c, approved: checked } : c,
+        );
+        store.update({ clips: nextClips });
+        void client.clipsUpdate(nextClips).catch(() => undefined);
+      },
+    });
+
+    const trimBtn = document.createElement('button');
+    trimBtn.type = 'button';
+    trimBtn.className = 'clip-card__trim';
+    trimBtn.textContent = 'Trim';
+    trimBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const v = store.getState().video;
+      if (v) {
+        openTrimModal(clip, v, toasts);
+      }
+    });
+
+    meta.append(dur, badge, cb.el, trimBtn);
+    card.append(thumbWrap, meta);
+
+    const focusClip = (): void => {
+      if (focusedClipId !== clip.id) {
+        focusedClipId = clip.id;
+        renderExportScreen(container, store.getState(), toasts);
+      }
+    };
+    card.addEventListener('click', focusClip);
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        focusClip();
+      }
+    });
+
+    grid.appendChild(card);
+  });
+
+  left.append(heading, subtitle, grid);
+
+  // Right column: Phone preview (UI_SPEC.md section 6.3)
+  const right = document.createElement('div');
+  right.className = 'export-right';
+
+  const focusedClip = clips.find((c) => c.id === focusedClipId) ?? clips[0] ?? null;
+  const phone = document.createElement('div');
+  phone.className = 'phone-frame';
+
+  const notch = document.createElement('div');
+  notch.className = 'phone-frame__notch';
+  notch.setAttribute('aria-hidden', 'true');
+
+  const phoneScreen = document.createElement('div');
+  phoneScreen.className = 'phone-frame__screen';
+
+  if (focusedClip && state.video) {
+    const vid = document.createElement('video');
+    vid.className = 'phone-frame__media';
+    vid.src = toMediaUrl(state.video.path);
+    vid.preload = 'metadata';
+    vid.playsInline = true;
+    vid.addEventListener('loadedmetadata', () => {
+      vid.currentTime = focusedClip.start;
+    });
+    vid.addEventListener('timeupdate', () => {
+      if (vid.currentTime >= focusedClip.end) {
+        vid.pause();
+        vid.currentTime = focusedClip.start;
+        playBtn.setAttribute('aria-label', 'Play clip preview');
+        playBtn.textContent = '▶';
+      }
+    });
+
+    const phoneOverlay = document.createElement('div');
+    phoneOverlay.className = 'phone-frame__overlay';
+    const phoneHook = document.createElement('div');
+    phoneHook.className = 'phone-frame__hook';
+    const { lead, accent } = splitHookWords(focusedClip);
+    phoneHook.appendChild(buildHookMarkup(lead, accent, 'phone-frame__hook-accent'));
+    phoneOverlay.appendChild(phoneHook);
+
+    const playBtn = document.createElement('button');
+    playBtn.type = 'button';
+    playBtn.className = 'phone-frame__play-btn';
+    playBtn.setAttribute('aria-label', 'Play clip preview');
+    playBtn.textContent = '▶';
+    playBtn.addEventListener('click', () => {
+      if (vid.paused) {
+        if (vid.currentTime < focusedClip.start || vid.currentTime >= focusedClip.end) {
+          vid.currentTime = focusedClip.start;
+        }
+        void vid.play();
+        playBtn.setAttribute('aria-label', 'Pause clip preview');
+        playBtn.textContent = '❚❚';
+      } else {
+        vid.pause();
+        playBtn.setAttribute('aria-label', 'Play clip preview');
+        playBtn.textContent = '▶';
+      }
+    });
+
+    phoneScreen.append(vid, phoneOverlay, playBtn);
   }
 
-  // 2. Export Action Card + Summary Strip
-  const cardAct = createCard({ title: 'Batch Export' });
-  const totalSec = approved.reduce((acc, c) => acc + Math.max(0.1, c.end - c.start), 0);
-  const videoBitrate = state.video?.bit_rate && state.video.bit_rate > 0 ? state.video.bit_rate : 5_000_000;
-  const qualityMult = exp.quality === 2 ? 1.4 : exp.quality === 0 ? 0.75 : 1.0;
-  const estMb = Math.max(1, Math.round((totalSec * (videoBitrate / 8) * qualityMult) / (1024 * 1024)));
-  const speedRatio = state.uiPrefs.last_export_mb_per_s && state.uiPrefs.last_export_mb_per_s > 0
-    ? state.uiPrefs.last_export_mb_per_s
-    : 4.0;
-  const estMin = Math.max(1, Math.round(estMb / speedRatio / 60));
+  phone.append(notch, phoneScreen);
+  right.appendChild(phone);
 
-  const summaryStrip = document.createElement('div');
-  summaryStrip.className = 'exp-summary-strip mono';
-  summaryStrip.id = 'exp-summary-strip';
-  summaryStrip.textContent = `${plural(approved.length, 'clip')} · ${fmtTimecode(totalSec)} total · ≈ ${estMb} MB (est.) · ≈ ${estMin} min (est.)`;
-  cardAct.body.appendChild(summaryStrip);
+  body.append(left, right);
 
-  const canExport = approved.length > 0 && Boolean(exp.output_dir) && !busy;
-  const reason = !exp.output_dir ? 'Choose an output folder' : approved.length === 0 ? 'Approve at least 1 clip in Review' : busy ? 'Task running' : '';
-  const exportBtn = createButton({
-    label: `Export ${plural(approved.length, 'clip')}`,
-    variant: 'primary',
-    size: 'lg',
-    iconName: 'export',
-    disabled: !canExport,
-    disabledReason: reason,
+  // Bottom action bar (UI_SPEC.md section 6.4)
+  const footer = document.createElement('footer');
+  footer.className = 'export-footer';
+  const footerInner = document.createElement('div');
+  footerInner.className = 'export-footer__inner';
+
+  const selectedCount = clips.filter((c) => c.approved).length;
+  const isExporting = state.activeTask?.kind === 'export';
+  const exportPct = isExporting ? Math.round((state.activeTask?.fraction ?? 0) * 100) : 0;
+
+  const downloadBtn = createButton({
+    label: isExporting ? `Downloading… ${exportPct}%` : `Download ${plural(selectedCount, 'clip')}`,
+    variant: 'export',
+    id: 'btn-export-download',
+    disabled: selectedCount === 0 || isExporting,
     onClick: () => {
       void (async () => {
         const curState = store.getState();
-        const curExp = curState.settings?.export;
-        if (!curExp || !curExp.output_dir) return;
+        const curSettings = curState.settings;
+        if (!curSettings) return;
 
-        let conflictMode: string = curState.uiPrefs.conflict_policy;
-        let preflightItems = latestPreflight;
-        if (preflightItems.length === 0) {
-          const pf = await client.exportPreflight(curExp, curState.uiPrefs.naming);
-          preflightItems = pf.items;
-        }
-        const conflicts = preflightItems.filter((i) => i.exists);
-        if (conflicts.length > 0 && conflictMode === 'ask') {
-          const { decision, remember } = await showConflictModal(conflicts);
-          if (decision === 'cancel') {
-            return;
-          }
-          conflictMode = decision;
-          if (remember) {
-            saveUiPrefs({ conflict_policy: decision });
-          }
-        } else if (conflictMode === 'ask') {
-          conflictMode = 'replace';
+        const outDir = await resolveDefaultExportDir(curState);
+        if (!outDir) {
+          toasts.show('Choose a folder to save your clips', 'warn');
+          return;
         }
 
-        const queue = buildInitialQueue(store.getState());
+        const nextSettings = structuredClone(curSettings);
+        nextSettings.export.output_dir = outDir;
+        store.setSettings(nextSettings);
+        void client.setSettings(nextSettings).catch(() => undefined);
+
         store.update({
-          exportQueue: queue,
           results: [],
-          activeTask: { kind: 'export', stage: 'export', fraction: 0, message: `Exporting ${plural(queue.length, 'clip')}…`, eta_s: null },
-          statusMessage: 'Exporting clips…',
+          activeTask: {
+            kind: 'export',
+            stage: 'export',
+            fraction: 0,
+            message: 'Exporting clips…',
+            eta_s: null,
+          },
         });
-        const overridesStr: Record<string, { captions: boolean; caption_style: typeof curExp.caption_style }> = {};
-        for (const [cid, ov] of Object.entries(curState.clipCaptionOverrides)) {
-          overridesStr[cid] = ov;
-        }
-        void client.exportStart(structuredClone(curExp), {
-          naming: curState.uiPrefs.naming,
-          conflict_mode: conflictMode,
-          ...(Object.keys(overridesStr).length > 0 ? { clip_caption_overrides: overridesStr } : {}),
-          ...(Object.keys(curState.wordEdits).length > 0 ? { word_edits: curState.wordEdits } : {}),
-        }).catch((err) => {
+
+        try {
+          await client.exportStart(nextSettings.export, {
+            naming: curState.uiPrefs.naming,
+            conflict_mode: 'keep_both',
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
           store.update({ activeTask: null });
-          toasts.show(err instanceof Error ? err.message : String(err), 'danger');
-        });
+          toasts.show(`Export failed: ${msg}`, 'danger');
+        }
       })();
     },
   });
-  exportBtn.el.id = 'exp-start-btn';
-  cardAct.body.appendChild(exportBtn.el);
 
-  // 3. Export Queue
-  const cardQueueEl = buildQueuePanel(state, toasts);
+  const statusSlot = document.createElement('div');
+  statusSlot.className = 'export-status';
+  const okResults = state.results.filter((r) => r.ok && r.mode !== 'skipped');
+  if (!isExporting && okResults.length > 0) {
+    const checkIcon = document.createElement('span');
+    checkIcon.innerHTML = `
+      <svg width="28" height="28" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <circle cx="14" cy="14" r="12.5" stroke="var(--ok)" stroke-width="2"/>
+        <path d="M8.5 14.5L12.2 18L19.5 10.5" stroke="var(--ok)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    `;
+    const statusText = document.createElement('span');
+    statusText.textContent = 'Saved to your Viral Clips folder';
 
-  // 4. Finish Summary
-  if (state.results.length > 0 && !busy) {
-    const okCount = state.results.filter((r) => r.ok && r.mode !== 'skipped').length;
-    const skipCount = state.results.filter((r) => r.mode === 'skipped').length;
-    const failCount = state.results.filter((r) => !r.ok).length;
-    const parts = [`${okCount} exported`];
-    if (skipCount > 0) parts.push(`${skipCount} skipped`);
-    if (failCount > 0) parts.push(`${failCount} failed`);
-    const cardSum = createCard({
-      title: 'Export Complete',
-      subtitle: parts.join(' · '),
+    const revealBtn = document.createElement('button');
+    revealBtn.type = 'button';
+    revealBtn.className = 'export-status__reveal';
+    revealBtn.textContent = 'Open folder';
+    revealBtn.addEventListener('click', () => {
+      const firstPath = okResults[0]?.path;
+      if (firstPath) {
+        void client.api().revealInFolder(firstPath);
+      } else if (state.settings?.export.output_dir) {
+        void client.api().openPath(state.settings.export.output_dir);
+      }
     });
-    const sumBtns = document.createElement('div');
-    sumBtns.className = 'ks-row';
-    sumBtns.append(
-      createButton({
-        label: 'Open Folder',
-        variant: 'secondary',
-        size: 'sm',
-        onClick: () => {
-          if (exp.output_dir) void client.api().openPath(exp.output_dir);
-        },
-      }).el,
-      createButton({
-        label: 'Open Report',
-        variant: 'ghost',
-        size: 'sm',
-        onClick: () => {
-          void client.reportOpen(exp.output_dir ?? undefined).then((r) => {
-            if (r.csv_path) void client.api().openPath(r.csv_path);
-          });
-        },
-      }).el,
-    );
-    cardSum.body.appendChild(sumBtns);
-    right.append(cardPrev.el, cardAct.el, cardSum.el, cardQueueEl);
+
+    statusSlot.append(checkIcon, statusText, revealBtn);
   } else {
-    right.append(cardPrev.el, cardAct.el, cardQueueEl);
+    statusSlot.hidden = true;
   }
 
-  layout.append(left, right);
-  container.replaceChildren(layout);
-  left.scrollTop = prevLeft;
-  right.scrollTop = prevRight;
+  footerInner.append(downloadBtn.el, statusSlot);
+  footer.appendChild(footerInner);
+
+  screen.append(body, footer);
+  container.replaceChildren(screen);
 }

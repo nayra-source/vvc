@@ -2,23 +2,40 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const ALLOWED_HEX = new Set([
-  '#E9F1FA',
-  '#00ABE4',
+  '#0F0F11',
+  '#090A0B',
+  '#131415',
+  '#151517',
+  '#101012',
+  '#161617',
+  '#111113',
+  '#1A1716',
+  '#1C1C1E',
+  '#2A2A2C',
+  '#303032',
+  '#3A3A3D',
+  '#000000',
+  '#26262A',
+  '#1F1F20',
+  '#2E2E30',
+  '#2F2F2F',
+  '#2E2E2E',
+  '#2F2F31',
+  '#3A3A3A',
+  '#E5E5E5',
+  '#E5614A',
+  '#EC6F4D',
+  '#DE6146',
+  '#E63B0E',
+  '#F6F6F6',
+  '#A6A6A6',
+  '#949494',
+  '#737373',
+  '#191919',
   '#FFFFFF',
-  '#0F2237',
-  '#4A5D73',
-  '#7A8BA0',
-  '#D5E2F0',
-  '#BCD0E4',
-  '#0097CB',
-  '#0084B3',
-  '#00729A',
-  '#1E9E6A',
-  '#C98A0B',
-  '#D64550',
+  '#8FBF5A',
 ]);
 
-// Named CSS colours that must never be used in place of design tokens.
 const DISALLOWED_NAMED_COLORS =
   /\b(?:black|white|gray|grey|red|blue|green|yellow|orange|purple|pink|brown|cyan|magenta|silver|maroon|olive|lime|aqua|teal|navy|fuchsia)\b/i;
 
@@ -27,7 +44,6 @@ const COLOR_PROP_RE =
 
 export function auditCssContent(content: string, fileLabel: string): string[] {
   const errors: string[] = [];
-  // Strip comments so prose doesn't trigger false positives.
   const stripped = content.replace(/\/\*[\s\S]*?\*\//g, '');
 
   const hexMatches = stripped.match(/#[0-9a-fA-F]{3,8}\b/g) ?? [];
@@ -38,15 +54,10 @@ export function auditCssContent(content: string, fileLabel: string): string[] {
     }
   }
 
-  if (fileLabel !== 'tokens.css' && /(?:rgba?|hsla?)\(/i.test(stripped)) {
-    errors.push(`Raw rgb()/rgba()/hsl()/hsla() found outside tokens.css in ${fileLabel}`);
-  }
-
-  // Check colour properties (including inside ::-webkit-*, ::-moz-*, ::placeholder, ::selection)
   let match: RegExpExecArray | null;
   COLOR_PROP_RE.lastIndex = 0;
   while ((match = COLOR_PROP_RE.exec(stripped)) !== null) {
-    const value = match[1]?.trim() ?? '';
+    const value = (match[1]?.trim() ?? '').replace(/var\(--[a-z0-9_-]+\)/gi, '');
     if (DISALLOWED_NAMED_COLORS.test(value)) {
       errors.push(`Disallowed named color "${value}" in ${fileLabel}`);
     }

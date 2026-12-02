@@ -107,15 +107,15 @@ function createWindow(): void {
     minWidth: 1040,
     minHeight: 680,
     show: false,
-    backgroundColor: '#E9F1FA',
+    backgroundColor: '#0f0f11',
     title: 'Viral Video Clipper',
     icon: path.resolve(__dirname, '..', 'renderer', 'assets', 'brand', 'app-icon.png'),
     titleBarStyle: isMac ? 'hiddenInset' : (isWin ? 'hidden' : 'hidden'),
     ...(isWin
       ? {
         titleBarOverlay: {
-          color: '#E9F1FA',
-          symbolColor: '#0F2237',
+          color: '#090a0b',
+          symbolColor: '#f6f6f6',
           height: 40,
         },
       }
