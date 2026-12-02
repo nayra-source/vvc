@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Version tag (e.g. v1.3.0) – leave blank for HEAD"
+        description: "Version tag (e.g. v1.3.1) – leave blank for HEAD"
         required: false
 
 permissions:

@@ -47,9 +47,9 @@ Download the latest release from [**Releases**](https://github.com/nayra-source/
 
 | System | Installer | Requirements |
 |---|---|---|
-| **macOS** (Apple Silicon) | `vvc-1.3.0-macos-arm64.dmg` | macOS 14 (Sonoma) or newer, Apple Silicon (M1–M4) |
-| **Windows** | `vvc-1.3.0-windows-x64.exe` | Windows 10 or newer (64-bit) |
-| **Linux** | `vvc-1.3.0-linux-x64.AppImage` | 64-bit distro with glibc 2.31+ (Ubuntu 20.04+, Fedora 33+, etc.) |
+| **macOS** (Apple Silicon) | `vvc-1.3.1-macos-arm64.dmg` | macOS 14 (Sonoma) or newer, Apple Silicon (M1–M4) |
+| **Windows** | `vvc-1.3.1-windows-x64.exe` | Windows 10 or newer (64-bit) |
+| **Linux** | `vvc-1.3.1-linux-x64.AppImage` | 64-bit distro with glibc 2.31+ (Ubuntu 20.04+, Fedora 33+, etc.) |
 
 <details>
 <summary><strong>First-launch OS notes (macOS Gatekeeper, Windows SmartScreen, Linux AppImage)</strong></summary>

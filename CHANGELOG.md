@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased] — Cleanup and optimization
+## [1.3.1] — 2026-12-02
 ### Changed
 - **UI & Brand Consolidation:** Replaced the legacy 4-tab UI with the 3-step dark workflow (`Add video` → `Creating` → `Export`), coral `V` brand emblem, 3.75s startup splash, Download/Trim/Caption modals, Delete + Undo clip action, and OS-aware window-control padding.
 - **Reframing & Performance:** Added `camera_path.py` (dead-zone + bidirectional Gaussian smoothing + shot-cut resets), `tracking.py` (`PersonTracker`, `SubjectSelector`, HOG wide-shot fallback), `reframe_render.py` (sub-pixel `warpAffine` with `stderr` pipe drain), `trim_silence.py` cut-and-join, `BatchedInferencePipeline` + `_MODEL_CACHE`, shared `float32` audio decoding, and `mlx-whisper` Apple Silicon routing.
