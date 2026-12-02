@@ -6,7 +6,7 @@ import { makeCleanEnv, waitForBridgeReady } from './env';
 
 test('Boot: bridge handshake, 3-step header, CSP, reconnect, clean exit', async () => {
   const appDir = path.resolve(__dirname, '..', '..');
-  const screenshotPath = path.resolve(appDir, 'test-results', 'boot-shell.png');
+  const screenshotPath = path.resolve(appDir, '..', 'docs', 'screenshots', 'p1_shell.png');
   fs.mkdirSync(path.dirname(screenshotPath), { recursive: true });
 
   const electronApp = await electron.launch({

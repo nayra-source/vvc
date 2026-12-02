@@ -37,8 +37,8 @@ function makeTileSvg(size: number): string {
       <stop offset="100%" stop-color="#090D1A"/>
     </linearGradient>
     <linearGradient id="rimGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#E9D5FF" stop-opacity="0.38"/>
-      <stop offset="100%" stop-color="#e5614a" stop-opacity="0.18"/>
+      <stop offset="0%" stop-color="#F39074" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#E5614A" stop-opacity="0.18"/>
     </linearGradient>
   </defs>
   <rect x="${pad}" y="${pad}" width="${tile}" height="${tile}" rx="${rx}" ry="${rx}" fill="url(#tileGrad)"/>
@@ -86,8 +86,8 @@ async function generateDmgBackground(svgText: string): Promise<void> {
   </defs>
   <rect width="${w}" height="${h}" fill="url(#dmgBg)"/>
   <!-- Subtle arrow from app (185, 195) to Applications (475, 195) -->
-  <line x1="265" y1="195" x2="388" y2="195" stroke="#ec6f4d" stroke-opacity="0.55" stroke-width="3" stroke-linecap="round" stroke-dasharray="6 6"/>
-  <polyline points="376,184 391,195 376,206" fill="none" stroke="#C084FC" stroke-opacity="0.85" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="265" y1="195" x2="388" y2="195" stroke="#EC6F4D" stroke-opacity="0.55" stroke-width="3" stroke-linecap="round" stroke-dasharray="6 6"/>
+  <polyline points="376,184 391,195 376,206" fill="none" stroke="#F39074" stroke-opacity="0.85" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
   <text x="${w / 2}" y="355" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Helvetica Neue, sans-serif" font-size="14" font-weight="500" fill="#CBD5E1">Drag Viral Video Clipper to Applications</text>
 </svg>`;
 

@@ -62,7 +62,7 @@ const configs = [
   },
   {
     ...sharedOpts,
-    entryPoints: ['tools/contrast.ts', 'tools/palette-audit.ts', 'tools/icon-gallery.ts'],
+    entryPoints: ['tools/contrast.ts', 'tools/palette-audit.ts'],
     outdir: 'dist/tools',
     platform: 'node',
     format: 'cjs',
