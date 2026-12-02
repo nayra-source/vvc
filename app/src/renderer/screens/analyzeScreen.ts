@@ -6,6 +6,15 @@ let activeRing: ProgressRingHandle | null = null;
 let activeBar: ProgressBarHandle | null = null;
 let activePill: HTMLDivElement | null = null;
 let activeSubtitle: HTMLParagraphElement | null = null;
+let analyzeStartMs: number | null = null;
+let waitTimer: number | null = null;
+
+function stopWaitTimer(): void {
+  if (waitTimer !== null) {
+    window.clearInterval(waitTimer);
+    waitTimer = null;
+  }
+}
 
 function fmtDuration(sec: number): string {
   const s = Math.max(0, Math.round(sec));
@@ -22,6 +31,29 @@ function getProgressPercent(state: AppStoreState): number {
     return 100;
   }
   return 0;
+}
+
+function getHumanizedMessage(state: AppStoreState, pct: number): string {
+  if (pct >= 100) {
+    return 'All done! Opening your clips...';
+  }
+  const elapsedS = analyzeStartMs ? (Date.now() - analyzeStartMs) / 1000 : 0;
+  const stage = state.activeTask?.stage ?? '';
+
+  if (elapsedS >= 55) {
+    return 'Almost there — polishing your best moments. Thanks for waiting!';
+  }
+  if (elapsedS >= 30) {
+    return 'Still working on your video — longer videos take a little extra time. Hang tight!';
+  }
+  if (elapsedS >= 12) {
+    if (stage === 'transcribe' || stage === 'visual') {
+      return 'Carefully listening to speech and tracking subjects — this can take a moment...';
+    }
+    return 'Taking a closer look at your video to find the strongest hooks...';
+  }
+
+  return 'Listening for great hooks and highlights';
 }
 
 type StepStatus = 'done' | 'active' | 'pending';
@@ -81,14 +113,26 @@ export function updateAnalyzeProgress(_container: HTMLElement, state: AppStoreSt
   activeRing?.setProgress(pct);
   activeBar?.setProgress(pct);
   if (activeSubtitle) {
-    activeSubtitle.textContent = state.activeTask?.message || (pct >= 100 ? 'Clips ready!' : 'Listening for great hooks and highlights');
+    activeSubtitle.textContent = getHumanizedMessage(state, pct);
   }
   if (activePill) {
     renderChecklistItems(activePill, getChecklistStates(state, pct));
   }
+  if (pct >= 100) {
+    stopWaitTimer();
+  }
 }
 
 export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState): void {
+  stopWaitTimer();
+  if (state.activeTask && analyzeStartMs === null) {
+    analyzeStartMs = Date.now();
+  } else if (!state.activeTask && state.analysis !== null) {
+    analyzeStartMs = null;
+  } else if (analyzeStartMs === null) {
+    analyzeStartMs = Date.now();
+  }
+
   const screen = document.createElement('div');
   screen.className = 'screen-creating';
 
@@ -132,7 +176,8 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
 
   const subtitle = document.createElement('p');
   subtitle.className = 'creating-progress-col__subtitle';
-  subtitle.textContent = state.activeTask?.message || 'Listening for great hooks and highlights';
+  subtitle.setAttribute('aria-live', 'polite');
+  subtitle.textContent = getHumanizedMessage(state, pct);
   activeSubtitle = subtitle;
 
   activeBar = createProgressBar(pct);
@@ -155,6 +200,8 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
     variant: 'link',
     id: 'btn-cancel-creating',
     onClick: () => {
+      stopWaitTimer();
+      analyzeStartMs = null;
       void client.analysisCancel().catch(() => undefined);
       store.update({ activeTask: null, statusMessage: 'Cancelled' });
       store.setWorkspace('source');
@@ -164,4 +211,21 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
 
   screen.append(card, footnote, cancelWrap);
   container.replaceChildren(screen);
+
+  if (pct < 100) {
+    waitTimer = window.setInterval(() => {
+      if (!screen.isConnected || store.getState().workspace !== 'analyze') {
+        stopWaitTimer();
+        return;
+      }
+      const curState = store.getState();
+      const curPct = getProgressPercent(curState);
+      if (activeSubtitle) {
+        activeSubtitle.textContent = getHumanizedMessage(curState, curPct);
+      }
+      if (curPct >= 100) {
+        stopWaitTimer();
+      }
+    }, 1000);
+  }
 }
