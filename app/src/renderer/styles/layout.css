@@ -8,7 +8,7 @@
   color: var(--text);
 }
 
-/* Shared 56px Header */
+/* Shared 56px Header with OS window-control safe zones */
 .app-header {
   position: relative;
   height: var(--header-h);
@@ -19,20 +19,45 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 20px 0 28px;
+  padding: 0 24px;
   flex-shrink: 0;
   -webkit-app-region: drag;
 }
 
+/* Reserve space for macOS traffic lights (top-left) */
+html.platform-darwin .app-header {
+  padding-left: 88px;
+}
+
+/* Reserve space for Windows titleBarOverlay buttons (top-right) */
+html.platform-win32 .app-header {
+  padding-right: 148px;
+}
+
+.app-header__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  user-select: none;
+  -webkit-app-region: no-drag;
+}
+
+.app-header__emblem {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  flex-shrink: 0;
+  display: block;
+}
+
 .app-header__logo {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.01em;
   color: var(--text);
   white-space: nowrap;
-  user-select: none;
-  -webkit-app-region: no-drag;
 }
 
 .app-header__stepper {
@@ -42,31 +67,6 @@
   display: flex;
   align-items: center;
   -webkit-app-region: no-drag;
-}
-
-.app-header__avatar {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-pill);
-  overflow: hidden;
-  border: 1px solid var(--border);
-  background-color: var(--bg-surface-2);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  -webkit-app-region: no-drag;
-  transition: border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
-}
-
-.app-header__avatar:hover {
-  border-color: var(--border-connector);
-}
-
-.app-header__avatar svg {
-  width: 100%;
-  height: 100%;
-  display: block;
 }
 
 /* Main content host */
@@ -89,14 +89,54 @@
   flex-direction: column;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 960px) {
   .app-header {
-    padding: 0 16px;
     gap: 12px;
   }
 
   .app-header__stepper {
     position: static;
     transform: none;
+    margin-left: auto;
   }
+}
+
+/* Startup Splash Screen (3.75s centered logo) */
+.vvc-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  background-color: var(--bg-app);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 1;
+  transition: opacity 300ms var(--ease-out);
+}
+
+.vvc-splash.is-hiding {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.vvc-splash-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+}
+
+.vvc-splash-logo {
+  width: 84px;
+  height: 84px;
+  border-radius: 20px;
+  display: block;
+}
+
+.vvc-splash-title {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
 }

@@ -254,7 +254,24 @@ async function bootstrap(): Promise<void> {
   }
 
   await document.fonts.ready;
+
+  const splash = document.createElement('div');
+  splash.className = 'vvc-splash';
+  splash.id = 'vvc-splash';
+  splash.innerHTML = `
+    <div class="vvc-splash-card">
+      <img class="vvc-splash-logo" src="./assets/brand/vvc-emblem.svg" alt="Viral Video Clipper" />
+      <div class="vvc-splash-title">Viral Video Clipper</div>
+    </div>
+  `;
+  document.body.appendChild(splash);
+
   window.requestAnimationFrame(() => api.signalReady());
+
+  window.setTimeout(() => {
+    splash.classList.add('is-hiding');
+    window.setTimeout(() => splash.remove(), 300);
+  }, 3750);
 }
 
 void bootstrap();
