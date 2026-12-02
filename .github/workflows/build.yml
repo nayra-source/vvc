@@ -19,7 +19,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.11'
 
       - uses: actions/setup-node@v4
         with:
@@ -76,7 +76,9 @@ jobs:
           fi
           echo "VENV_PY=$VENV_PY" >> "$GITHUB_ENV"
           echo "VVC_PYTHON=$VENV_PY" >> "$GITHUB_ENV"
+          "$VENV_PY" -m pip install --upgrade pip setuptools wheel
           "$VENV_PY" -m pip install -r requirements.txt
+          "$VENV_PY" -m pip check
 
       - name: Cache Deno runtime
         uses: actions/cache@v4
