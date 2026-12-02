@@ -223,6 +223,24 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
     vid.addEventListener('loadedmetadata', () => {
       vid.currentTime = focusedClip.start;
     });
+    const exp = state.settings?.export;
+    void client.reframePreview({
+      aspect: exp?.aspect ?? '9:16 Vertical',
+      fit: exp?.fit ?? 'Crop to fill',
+      face_aware: exp?.face_aware ?? true,
+      output_height: exp?.output_height ?? 0,
+      t0: focusedClip.start,
+      t1: focusedClip.end,
+      t: focusedClip.start + (focusedClip.end - focusedClip.start) * 0.5,
+    }).then((ref) => {
+      const vw = state.video?.width ?? 0;
+      const vh = state.video?.height ?? 0;
+      if (vw > 0 && vh > 0 && ref.crop_rect.w > 0 && ref.crop_rect.h > 0) {
+        const cxPct = ((ref.crop_rect.x + ref.crop_rect.w * 0.5) / vw) * 100;
+        const cyPct = ((ref.crop_rect.y + ref.crop_rect.h * 0.5) / vh) * 100;
+        vid.style.objectPosition = `${cxPct.toFixed(1)}% ${cyPct.toFixed(1)}%`;
+      }
+    }).catch(() => undefined);
     vid.addEventListener('timeupdate', () => {
       if (vid.currentTime >= focusedClip.end) {
         vid.pause();

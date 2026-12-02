@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from vvc.config import ASPECTS, FIT_BARS, FIT_BLUR, FIT_CROP, FIT_MAX_SIDE
+from vvc.media.camera_path import plan_path
 from vvc.models import VideoInfo, VisualFeatures, VVCError
 
 logger = logging.getLogger("vvc.media.reframe")
@@ -399,6 +400,18 @@ def preview_filter(
     or evaluated frame crop string so preview works via standard -vf.
     """
     plan = build_reframe(aspect, fit, info, visual, t0, t1, face_aware)
+    if face_aware and fit == FIT_CROP and visual is not None and info.width > 0 and info.height > 0:
+        fps = info.fps if info.fps > 0 else 30.0
+        path = build_frame_camera_path(info, visual, t0, t1, aspect, fps=fps)
+        if len(path) > 0:
+            rel_t = (t_preview - t0) if t_preview is not None else (t1 - t0) * 0.5
+            idx = max(0, min(len(path) - 1, int(round(rel_t * fps))))
+            cx, cy, cw, ch = path[idx]
+            icw = max(2, int(round(cw)) // 2 * 2)
+            ich = max(2, int(round(ch)) // 2 * 2)
+            ix = max(0, min(info.width - icw, int(round(cx - icw / 2.0)) // 2 * 2))
+            iy = max(0, min(info.height - ich, int(round(cy - ich / 2.0)) // 2 * 2))
+            return f"crop={icw}:{ich}:{ix}:{iy}", plan.out_w, plan.out_h
     if plan.vf:
         return ",".join(plan.vf), plan.out_w, plan.out_h
     if plan.filter_complex:
@@ -437,3 +450,51 @@ def final_size(
         return target_w, target_h
 
     return max(2, (w // 2) * 2), max(2, (h // 2) * 2)
+
+
+def build_frame_camera_path(
+    info: VideoInfo,
+    visual: VisualFeatures | None,
+    t0: float,
+    t1: float,
+    aspect: str,
+    fps: float = 30.0,
+    extra_cut_times: list[float] | None = None,
+) -> np.ndarray:
+    """Build a per-frame (N, 4) [cx, cy, cw, ch] camera path for [t0, t1] using cached tracks."""
+    dur = max(0.05, t1 - t0)
+    eff_fps = fps if fps > 0 else (info.fps if info.fps > 0 else 30.0)
+    n_frames = max(1, int(round(dur * eff_fps)))
+    ratio = ASPECTS.get(aspect) or (9, 16)
+    aspect_f = ratio[0] / ratio[1]
+
+    subj = np.full((n_frames, 3), np.nan, dtype=np.float64)
+    cuts_frames: list[int] = []
+
+    if visual is not None and visual.face_cx.size > 0 and visual.step_s > 0:
+        times = t0 + np.arange(n_frames, dtype=np.float64) / eff_fps
+        sample_idx = np.clip(np.round(times / visual.step_s).astype(int), 0, visual.face_cx.size - 1)
+
+        # Convert normalized [0..1] tracks to source pixels
+        subj[:, 0] = visual.face_cx[sample_idx] * info.width
+        subj[:, 1] = visual.face_cy[sample_idx] * info.height
+        # Subject box height: YuNet face height * ~3.2 approximates upper-body/headroom framing height
+        subj[:, 2] = visual.face_h[sample_idx] * info.height * 3.2
+
+        for ct in visual.cuts:
+            if t0 < ct < t1:
+                cuts_frames.append(int(round((ct - t0) * eff_fps)))
+
+    if extra_cut_times:
+        for ct in extra_cut_times:
+            if t0 < ct < t1:
+                cuts_frames.append(int(round((ct - t0) * eff_fps)))
+
+    return plan_path(
+        subj=subj,
+        cuts=cuts_frames,
+        fps=eff_fps,
+        src_w=info.width,
+        src_h=info.height,
+        aspect=aspect_f,
+    )

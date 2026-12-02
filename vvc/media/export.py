@@ -15,6 +15,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from vvc.config import ASPECTS, FORMATS, _migrate_aspect, _migrate_fit
 from vvc.core.events import CancelToken, Emitter
 from vvc.hardware import HardwareInfo
@@ -28,7 +30,9 @@ from vvc.media.encoders import (
     video_args,
 )
 from vvc.media.probe import probe
-from vvc.media.reframe import build_reframe
+from vvc.media.reframe import build_frame_camera_path, build_reframe, final_size
+from vvc.media.reframe_render import render_reframed
+from vvc.media.trim_silence import find_speech_segments
 from vvc.models import (
     Cancelled,
     ExportResult,
@@ -645,14 +649,83 @@ def export_clips(
                     emit.progress("export", overall, f"Exporting clip {clip_index + 1}/{total_clips}", eta_s=eta)
                 return on_frac
 
+            use_subpixel_pipe = (
+                not settings.fast_copy
+                and settings.face_aware
+                and settings.fit == "Crop to fill"
+                and settings.aspect in {"9:16 Vertical", "4:5 Vertical", "1:1 Square"}
+                and video.width > video.height
+                and built.out_w > 0
+                and built.out_h > 0
+            )
+
             try:
-                run_ffmpeg(
-                    cmd=built.cmd,
-                    total_seconds=clip.duration,
-                    on_frac=make_on_frac(idx),
-                    cancel=cancel,
-                    cwd=built.cwd,
-                )
+                if use_subpixel_pipe:
+                    fps = video.fps if video.fps > 0 else 30.0
+                    segs = find_speech_segments(transcript, clip.start, clip.end)
+                    join_cuts = [s for s, _ in segs[1:]]
+                    path_arr = build_frame_camera_path(
+                        video,
+                        visual,
+                        clip.start,
+                        clip.end,
+                        settings.aspect,
+                        fps=fps,
+                        extra_cut_times=join_cuts,
+                    )
+                    # If silence was cut, slice the planned path to only keep speech frames
+                    if len(segs) > 1:
+                        keep_slices = []
+                        for seg_s, seg_e in segs:
+                            i0 = max(0, int(round((seg_s - clip.start) * fps)))
+                            i1 = min(len(path_arr), max(i0 + 1, int(round((seg_e - clip.start) * fps))))
+                            keep_slices.append(path_arr[i0:i1])
+                        path_arr = np.concatenate(keep_slices, axis=0) if keep_slices else path_arr
+
+                    out_w, out_h = final_size(settings.aspect, settings.fit, video.width, video.height, settings.output_height)
+                    encoders = available_encoders(hw.ffmpeg_path)
+                    choice = select_video_encoder(settings.ext, hw, settings.use_hw_encoder, encoders)
+                    actual_encoder = choice.name
+                    v_args = video_args(choice, settings.quality, out_w, out_h, fps, video)
+                    a_enc = pick_audio_encoder(settings.ext, encoders)
+                    a_args = audio_args(a_enc)
+
+                    vf_extra: list[str] = []
+                    if choice.filter_suffix:
+                        vf_extra.append(choice.filter_suffix)
+                    if settings.captions and hw.has_subtitles_filter and transcript is not None and not transcript.is_empty:
+                        ass_path = clip_workdir / "captions.ass"
+                        build_ass(transcript, clip.start, clip.end, out_w, out_h, settings.caption_style, ass_path)
+                        vf_extra.append(subtitles_filter(ass_path))
+
+                    make_on_frac(idx)(0.15)
+                    render_reframed(
+                        ffmpeg_path=hw.ffmpeg_path,
+                        src=video.path,
+                        t0=clip.start,
+                        t1=clip.end,
+                        path=path_arr,
+                        fps=fps,
+                        src_w=video.width,
+                        src_h=video.height,
+                        out_w=out_w,
+                        out_h=out_h,
+                        enc_input_args=list(choice.input_args),
+                        enc_args=v_args,
+                        audio_args=a_args,
+                        dst=built.partial,
+                        vf_extra=vf_extra or None,
+                        faststart=bool(FORMATS.get(settings.ext, {}).get("faststart", False)),
+                    )
+                    make_on_frac(idx)(1.0)
+                else:
+                    run_ffmpeg(
+                        cmd=built.cmd,
+                        total_seconds=clip.duration,
+                        on_frac=make_on_frac(idx),
+                        cancel=cancel,
+                        cwd=built.cwd,
+                    )
             except (VVCError, RuntimeError) as run_err:
                 # On hardware encoder or dynamic crop failure, retry ONCE with software / static crop
                 cancel.raise_if_cancelled()
