@@ -691,14 +691,17 @@ def export_clips(
                     a_args = audio_args(a_enc)
 
                     vf_extra: list[str] = []
+                    pipe_cwd: Path | None = None
                     if choice.filter_suffix:
                         vf_extra.append(choice.filter_suffix)
                     if settings.captions and hw.has_subtitles_filter and transcript is not None and not transcript.is_empty:
                         ass_path = clip_workdir / "captions.ass"
-                        build_ass(transcript, clip.start, clip.end, out_w, out_h, settings.caption_style, ass_path)
-                        vf_extra.append(subtitles_filter(ass_path))
+                        ass_generated = build_ass(transcript, clip.start, clip.end, out_w, out_h, settings.caption_style, ass_path)
+                        if ass_generated is not None:
+                            pipe_cwd = clip_workdir
+                            vf_extra.append(subtitles_filter(ass_path.name))
 
-                    make_on_frac(idx)(0.15)
+                    on_clip_frac = make_on_frac(idx)
                     render_reframed(
                         ffmpeg_path=hw.ffmpeg_path,
                         src=video.path,
@@ -716,8 +719,11 @@ def export_clips(
                         dst=built.partial,
                         vf_extra=vf_extra or None,
                         faststart=bool(FORMATS.get(settings.ext, {}).get("faststart", False)),
+                        cwd=pipe_cwd,
+                        on_frac=on_clip_frac,
+                        cancel=cancel,
                     )
-                    make_on_frac(idx)(1.0)
+                    on_clip_frac(1.0)
                 else:
                     run_ffmpeg(
                         cmd=built.cmd,

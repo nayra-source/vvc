@@ -1,5 +1,10 @@
 export type ToastKind = 'info' | 'ok' | 'warn' | 'danger';
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 export class ToastManager {
   private host: HTMLDivElement;
 
@@ -10,10 +15,26 @@ export class ToastManager {
     document.body.appendChild(this.host);
   }
 
-  public show(message: string, kind: ToastKind = 'info', durationMs = 3500): void {
+  public show(message: string, kind: ToastKind = 'info', durationMs = 3500, action?: ToastAction): void {
     const el = document.createElement('div');
     el.className = `vvc-toast vvc-toast--${kind}`;
-    el.textContent = message;
+
+    const text = document.createElement('span');
+    text.textContent = message;
+    el.appendChild(text);
+
+    if (action) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'vvc-toast__action';
+      btn.textContent = action.label;
+      btn.addEventListener('click', () => {
+        action.onClick();
+        el.remove();
+      });
+      el.appendChild(btn);
+    }
+
     this.host.appendChild(el);
     window.setTimeout(() => {
       el.remove();

@@ -544,7 +544,7 @@ export class BridgeProcess {
     try {
       msg = JSON.parse(line) as JsonRpcResponse;
     } catch {
-      console.error(`[vvc-bridge:stdout-nonjson] ${line}`);
+      console.warn(`[vvc-bridge:stdout-nonjson] ${line}`);
       this.logBridgeEvent(`stdout-nonjson: ${line}`);
       return;
     }

@@ -34,7 +34,7 @@ class _FakeTranscriber:
 
     def transcribe(
         self,
-        wav_path: Path,
+        wav_path: Path | Any,
         language: str | None,
         cancel: CancelToken,
         on_progress: ProgressFn | None = None,
@@ -45,13 +45,16 @@ class _FakeTranscriber:
         if on_progress:
             on_progress(0.5, "Fake transcribing...")
         dur = 10.0
-        try:
-            with wave.open(str(wav_path), "rb") as wf:
-                frames = wf.getnframes()
-                rate = wf.getframerate() or 16000
-                dur = max(6.0, frames / float(rate))
-        except Exception:
-            pass
+        if hasattr(wav_path, "shape") and hasattr(wav_path, "__len__"):
+            dur = max(6.0, len(wav_path) / 16000.0)
+        else:
+            try:
+                with wave.open(str(wav_path), "rb") as wf:
+                    frames = wf.getnframes()
+                    rate = wf.getframerate() or 16000
+                    dur = max(6.0, frames / float(rate))
+            except Exception:
+                pass
 
         phrase = ["Wait", "until", "you", "see", "this", "amazing", "studio", "workflow!"]
         segments: list[Segment] = []

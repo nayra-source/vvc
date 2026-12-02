@@ -30,6 +30,7 @@ export async function probeAndLoadVideo(
     const info = await client.videoProbe(videoPath);
     recentDurationCache.set(info.path, info.duration);
     store.setVideo(info, origin);
+    void client.getSettings().then((s) => store.setSettings(s)).catch(() => undefined);
 
     const tThumb = Math.min(1.0, info.duration / 2);
     const thumbs = await client.thumbsGet(info.path, [tThumb], 480);
@@ -52,10 +53,12 @@ export function renderSourceScreen(container: HTMLElement, state: AppStoreState,
   screen.className = 'screen-add';
 
   // 1. Dashed Drop Zone (UI_SPEC.md section 4.1)
+  const modKey = document.documentElement.classList.contains('platform-darwin') ? 'Cmd' : 'Ctrl';
   const dropZone = document.createElement('div');
   dropZone.className = 'drop-zone';
   dropZone.setAttribute('role', 'region');
   dropZone.setAttribute('aria-label', 'Drop a video here or paste a link');
+  dropZone.title = `Click to choose a video (${modKey}+O)`;
 
   const uploadIcon = document.createElement('div');
   uploadIcon.className = 'drop-zone__icon';
@@ -144,7 +147,10 @@ export function renderSourceScreen(container: HTMLElement, state: AppStoreState,
   if (state.video) {
     const selectedNote = document.createElement('div');
     selectedNote.className = 'drop-zone__selected';
-    selectedNote.textContent = `Selected: ${videoDisplayTitle(state.video.path, state.video.duration)}`;
+    const selectedText = document.createElement('span');
+    selectedText.className = 'drop-zone__selected-text';
+    selectedText.textContent = `Selected: ${videoDisplayTitle(state.video.path, state.video.duration)}`;
+    selectedNote.appendChild(selectedText);
     dropZone.appendChild(selectedNote);
   }
 

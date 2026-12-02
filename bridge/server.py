@@ -29,6 +29,8 @@ configure_bundled_ffmpeg()
 _STDOUT_LOCK = threading.Lock()
 _PROTOCOL_OUT = sys.stdout
 _PIPE_BROKEN = False
+# Redirect sys.stdout -> sys.stderr so third-party prints/progress bars never corrupt JSON-RPC stdout.
+sys.stdout = sys.stderr
 
 
 def _emit_fatal_and_exit(message: str, hint: str) -> None:

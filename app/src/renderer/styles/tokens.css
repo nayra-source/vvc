@@ -17,7 +17,7 @@
   --bg-inset: #101012;
   --bg-footer: #161617;
   --bg-clip-card: #111113;
-  --bg-drag-over: #1a1716;
+  --bg-hover: #1b1c20;
   --bg-bezel: #1c1c1e;
   --bg-step-inactive: #2a2a2c;
   --bg-track-bar: #303032;
@@ -54,6 +54,8 @@
   --ok: #8fbf5a;
   --warn: #e5614a;
   --danger: #e63b0e;
+  --select-blue: #4ea8de;
+  --select-green: #6fcf97;
 
   /* Shape */
   --radius-xl: 28px;

@@ -9,7 +9,7 @@ const ALLOWED_HEX = new Set([
   '#101012',
   '#161617',
   '#111113',
-  '#1A1716',
+  '#1B1C20',
   '#1C1C1E',
   '#2A2A2C',
   '#303032',
@@ -34,6 +34,8 @@ const ALLOWED_HEX = new Set([
   '#191919',
   '#FFFFFF',
   '#8FBF5A',
+  '#4EA8DE',
+  '#6FCF97',
 ]);
 
 const DISALLOWED_NAMED_COLORS =

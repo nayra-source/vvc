@@ -165,6 +165,9 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
       },
     });
 
+    const actionsRow = document.createElement('div');
+    actionsRow.className = 'clip-card__actions';
+
     const trimBtn = document.createElement('button');
     trimBtn.type = 'button';
     trimBtn.className = 'clip-card__trim';
@@ -177,7 +180,34 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
       }
     });
 
-    meta.append(dur, badge, cb.el, trimBtn);
+    const deleteBtn = document.createElement('button');
+    deleteBtn.type = 'button';
+    deleteBtn.className = 'clip-card__delete';
+    deleteBtn.setAttribute('aria-label', `Delete clip ${clip.rank}`);
+    deleteBtn.textContent = 'Delete';
+    deleteBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void client.clipsRemove([clip.id]).then((res) => {
+        if (focusedClipId === clip.id) {
+          focusedClipId = res.clips[0]?.id ?? null;
+        }
+        store.update({ clips: res.clips, removedClips: res.removed_clips });
+        toasts.show(`Clip ${clip.rank} deleted`, 'info', 5000, {
+          label: 'Undo',
+          onClick: () => {
+            void client.clipsRestore([clip.id]).then((restored) => {
+              store.update({ clips: restored.clips, removedClips: restored.removed_clips });
+            }).catch(() => undefined);
+          },
+        });
+      }).catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        toasts.show(`Could not delete clip: ${msg}`, 'danger');
+      });
+    });
+
+    actionsRow.append(trimBtn, deleteBtn);
+    meta.append(dur, badge, cb.el, actionsRow);
     card.append(thumbWrap, meta);
 
     const focusClip = (): void => {

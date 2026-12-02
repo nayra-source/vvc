@@ -116,6 +116,30 @@ async function bootstrap(): Promise<void> {
   store.subscribe(render);
   render(store.getState());
 
+  window.addEventListener('keydown', (e) => {
+    const tag = document.activeElement?.tagName ?? '';
+    const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'o') {
+      e.preventDefault();
+      if (store.getState().workspace === 'source') {
+        void client.api().openVideoDialog().then((picked) => {
+          if (picked) void probeAndLoadVideo(picked, toasts);
+        });
+      }
+    } else if (!typing && e.key === ' ' && store.getState().workspace === 'export') {
+      const playBtn = document.querySelector<HTMLButtonElement>('.phone-frame__play-btn');
+      if (playBtn) {
+        e.preventDefault();
+        playBtn.click();
+      }
+    } else if (e.key === 'Escape' && store.getState().activeTask) {
+      const kind = store.getState().activeTask?.kind ?? '';
+      if (kind.startsWith('download')) void client.downloadCancel();
+      else if (kind === 'export') void client.exportCancel();
+      else void client.analysisCancel();
+    }
+  });
+
   const api = client.api();
 
   api.onBridgeStatus((raw) => {
@@ -210,8 +234,13 @@ async function bootstrap(): Promise<void> {
           statusMessage: `Found ${plural(p.clips.length, 'clip')}`,
         });
         window.setTimeout(() => {
-          if (store.getState().workspace === 'analyze' && store.getState().clips.length > 0) {
-            store.setWorkspace('export');
+          if (store.getState().workspace === 'analyze') {
+            if (store.getState().clips.length > 0) {
+              store.setWorkspace('export');
+            } else {
+              toasts.show('No clip-worthy moments were found in this video', 'warn');
+              store.setWorkspace('source');
+            }
           }
         }, 600);
       } else if (raw.kind === 'export' && Array.isArray(raw.payload)) {
@@ -260,7 +289,7 @@ async function bootstrap(): Promise<void> {
   splash.id = 'vvc-splash';
   splash.innerHTML = `
     <div class="vvc-splash-card">
-      <img class="vvc-splash-logo" src="./assets/brand/vvc-emblem.svg" alt="Viral Video Clipper" />
+      <img class="vvc-splash-logo" src="./assets/brand/vvc-emblem-256.png" alt="Viral Video Clipper" />
       <div class="vvc-splash-title">Viral Video Clipper</div>
     </div>
   `;

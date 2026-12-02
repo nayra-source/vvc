@@ -14,7 +14,7 @@ export function createAppHeader(onSelectStep: (step: StepId) => void): AppHeader
 
   const emblem = document.createElement('img');
   emblem.className = 'app-header__emblem';
-  emblem.src = './assets/brand/vvc-emblem.svg';
+  emblem.src = './assets/brand/vvc-emblem-256.png';
   emblem.alt = 'Viral Video Clipper logo';
 
   const logo = document.createElement('span');

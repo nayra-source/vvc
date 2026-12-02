@@ -34,7 +34,8 @@
 .drop-zone:hover,
 .drop-zone.is-dragover {
   border-color: var(--accent);
-  background-color: var(--bg-drag-over);
+  background-color: var(--bg-hover);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25);
 }
 
 .drop-zone__icon {
@@ -54,10 +55,23 @@
 }
 
 .drop-zone__selected {
-  margin-top: 10px;
+  margin-top: 12px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-surface-2);
+  border: 1px solid var(--border);
   font-size: 13px;
-  font-weight: 500;
-  color: var(--accent);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.drop-zone__selected-text {
+  background: linear-gradient(90deg, var(--select-blue), var(--select-green));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 .link-bar {
@@ -520,6 +534,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+.clip-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .clip-card__trim {
   background: none;
   border: none;
@@ -535,6 +555,22 @@
 .clip-card__trim:hover {
   background-color: var(--bg-inset);
   text-decoration: underline;
+}
+
+.clip-card__delete {
+  background: none;
+  border: none;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.clip-card__delete:hover {
+  background-color: var(--bg-inset);
+  color: var(--danger);
 }
 
 /* Fixed right-side preview box */

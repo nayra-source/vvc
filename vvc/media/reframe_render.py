@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import subprocess
+import threading
+from collections.abc import Callable
 from pathlib import Path
 
 import cv2
 import numpy as np
 
+from vvc.core.events import CancelToken
 from vvc.platform_utils import popen_kwargs
 
 
@@ -26,6 +29,9 @@ def render_reframed(
     dst: Path,
     vf_extra: list[str] | None = None,
     faststart: bool = True,
+    cwd: Path | None = None,
+    on_frac: Callable[[float], None] | None = None,
+    cancel: CancelToken | None = None,
 ) -> None:
     """Render a reframed clip with sub-pixel cv2.warpAffine via ffmpeg decode/encode pipes.
 
@@ -84,13 +90,39 @@ def render_reframed(
         enc_cmd.extend(["-movflags", "+faststart"])
     enc_cmd.append(str(dst))
 
-    dec = subprocess.Popen(dec_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **popen_kwargs())
-    enc = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, **popen_kwargs())
+    dec = subprocess.Popen(dec_cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **popen_kwargs())
+    enc = subprocess.Popen(
+        enc_cmd,
+        stdin=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=str(cwd) if cwd else None,
+        **popen_kwargs(),
+    )
+
+    err_chunks: list[bytes] = []
+
+    def _drain_stderr() -> None:
+        if enc.stderr is None:
+            return
+        try:
+            while True:
+                chunk = enc.stderr.read(4096)
+                if not chunk:
+                    break
+                err_chunks.append(chunk)
+        except Exception:
+            pass
+
+    err_thread = threading.Thread(target=_drain_stderr, daemon=True)
+    err_thread.start()
 
     fsize = src_w * src_h * 3
+    total_frames = max(1, len(path))
     try:
         assert dec.stdout is not None and enc.stdin is not None
         for i in range(len(path)):
+            if cancel is not None and (i % 10) == 0:
+                cancel.raise_if_cancelled()
             buf = dec.stdout.read(fsize)
             if len(buf) < fsize:
                 break
@@ -110,6 +142,8 @@ def render_reframed(
                 borderMode=cv2.BORDER_REPLICATE,
             )
             enc.stdin.write(out.tobytes())
+            if on_frac is not None and (i % 15 == 0 or i == total_frames - 1):
+                on_frac(min(0.99, (i + 1) / total_frames))
     finally:
         if enc.stdin:
             try:
@@ -123,12 +157,12 @@ def render_reframed(
                 pass
         dec.wait()
         enc_rc = enc.wait()
-        enc_err = enc.stderr.read().decode("utf-8", errors="replace").strip() if enc.stderr else ""
-        for pipe in (dec.stderr, enc.stderr):
-            if pipe:
-                try:
-                    pipe.close()
-                except Exception:
-                    pass
+        err_thread.join(timeout=2.0)
+        if enc.stderr:
+            try:
+                enc.stderr.close()
+            except Exception:
+                pass
+        enc_err = b"".join(err_chunks).decode("utf-8", errors="replace").strip()
         if enc_rc != 0:
             raise RuntimeError(enc_err or f"Encoder exited with code {enc_rc}")
