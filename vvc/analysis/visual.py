@@ -10,6 +10,7 @@ import numpy as np
 import requests
 
 from vvc.core.events import CancelToken, LogFn, ProgressFn
+from vvc.media.tracking import Detection, PersonTracker, SubjectSelector, detect_people_hog
 from vvc.models import VideoInfo, VisualFeatures
 
 logger = logging.getLogger("vvc.analysis.visual")
@@ -111,9 +112,13 @@ def analyze_visual(
     if fps <= 0 or math.isnan(fps):
         fps = 30.0
 
-    step_s = 0.25
-    frame_step = max(1, int(round(fps * step_s)))
+    # Sample every 2 to 3 frames (~10 Hz) on ~640px wide frames
+    frame_step = max(2, min(3, int(round(fps / 10.0))))
+    step_s = frame_step / fps
     total_sec = max(info.duration, 0.1)
+
+    tracker = PersonTracker(max_missed=6)
+    selector = SubjectSelector(fps=1.0 / step_s, min_dwell_s=1.5, margin=1.3, confirm_s=0.5)
 
     # 1. Initialize face detector backend
     face_backend = "none"
@@ -187,8 +192,8 @@ def analyze_visual(
                 frame = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
 
             h, w = frame.shape[:2]
-            # Downscale for performance
-            target_w = min(320, w)
+            # Downscale to ~640px wide for fast, accurate detection
+            target_w = min(640, w)
             if target_w < w:
                 target_h = max(1, int(round(h * (target_w / w))))
                 small_frame = cv2.resize(frame, (target_w, target_h), interpolation=cv2.INTER_AREA)
@@ -228,45 +233,67 @@ def analyze_visual(
             prev_gray = gray
             prev_hist = hist
 
-            # Face detection on every 2nd sample (NaN on other samples)
-            if (sample_count % 2) == 1:
-                fcx, fcy, fw, fh = np.nan, np.nan, np.nan, np.nan
-                if face_backend == "yunet" and yunet_detector is not None:
-                    try:
-                        yunet_detector.setInputSize((target_w, target_h))
-                        _, faces = yunet_detector.detect(small_frame)
-                        if faces is not None and len(faces) > 0:
-                            # Largest face by bounding box area (w * h)
-                            best = max(faces, key=lambda f: float(f[2]) * float(f[3]))
-                            bx, by, bw, bh = float(best[0]), float(best[1]), float(best[2]), float(best[3])
-                            fcx = clamp01((bx + bw * 0.5) / target_w)
-                            fcy = clamp01((by + bh * 0.5) / target_h)
-                            fw = clamp01(bw / target_w)
-                            fh = clamp01(bh / target_h)
-                    except Exception:
-                        pass
-                elif face_backend == "haar" and haar_cascade is not None:
-                    try:
-                        faces = haar_cascade.detectMultiScale(
-                            gray,
-                            scaleFactor=1.1,
-                            minNeighbors=4,
-                            minSize=(24, 24),
+            # Multi-subject detection + tracking + sticky main-subject selection
+            dets: list[Detection] = []
+            if face_backend == "yunet" and yunet_detector is not None:
+                try:
+                    yunet_detector.setInputSize((target_w, target_h))
+                    _, faces = yunet_detector.detect(small_frame)
+                    if faces is not None and len(faces) > 0:
+                        for f in faces:
+                            bx, by, bw, bh = float(f[0]), float(f[1]), float(f[2]), float(f[3])
+                            # YuNet landmarks: nose (8,9), mouth-right (10,11), mouth-left (12,13)
+                            mouth_width = abs(float(f[12]) - float(f[10])) / max(bw, 1.0)
+                            speak_est = clamp01((mouth_width - 0.28) * 3.0)
+                            dets.append(
+                                Detection(
+                                    cx=clamp01((bx + bw * 0.5) / target_w),
+                                    cy=clamp01((by + bh * 0.5) / target_h),
+                                    w=clamp01(bw / target_w),
+                                    h=clamp01(bh / target_h),
+                                    speaking=speak_est,
+                                )
+                            )
+                except Exception:
+                    pass
+            elif face_backend == "haar" and haar_cascade is not None:
+                try:
+                    faces = haar_cascade.detectMultiScale(
+                        gray,
+                        scaleFactor=1.1,
+                        minNeighbors=4,
+                        minSize=(24, 24),
+                    )
+                    for f in faces:
+                        bx, by, bw, bh = float(f[0]), float(f[1]), float(f[2]), float(f[3])
+                        dets.append(
+                            Detection(
+                                cx=clamp01((bx + bw * 0.5) / target_w),
+                                cy=clamp01((by + bh * 0.5) / target_h),
+                                w=clamp01(bw / target_w),
+                                h=clamp01(bh / target_h),
+                            )
                         )
-                        if len(faces) > 0:
-                            best = max(faces, key=lambda f: float(f[2]) * float(f[3]))
-                            bx, by, bw, bh = float(best[0]), float(best[1]), float(best[2]), float(best[3])
-                            fcx = clamp01((bx + bw * 0.5) / target_w)
-                            fcy = clamp01((by + bh * 0.5) / target_h)
-                            fw = clamp01(bw / target_w)
-                            fh = clamp01(bh / target_h)
-                    except Exception:
-                        pass
+                except Exception:
+                    pass
 
-                face_cx_list.append(fcx)
-                face_cy_list.append(fcy)
-                face_w_list.append(fw)
-                face_h_list.append(fh)
+            # Wide-shot person fallback when no face is detected (every 2nd sample for speed)
+            if not dets and (sample_count % 2) == 1:
+                try:
+                    dets = detect_people_hog(small_frame)
+                except Exception:
+                    dets = []
+
+            tracks = tracker.update(dets)
+            chosen, speaker_cut = selector.pick(sample_count, tracks)
+            if speaker_cut and (not cuts_list or (current_time - cuts_list[-1] >= 0.5)):
+                cuts_list.append(current_time)
+
+            if chosen is not None:
+                face_cx_list.append(clamp01(chosen.cx))
+                face_cy_list.append(clamp01(chosen.cy))
+                face_w_list.append(clamp01(chosen.w))
+                face_h_list.append(clamp01(chosen.h))
             else:
                 face_cx_list.append(np.nan)
                 face_cy_list.append(np.nan)

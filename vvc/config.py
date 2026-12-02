@@ -12,7 +12,7 @@ from vvc.models import AnalysisSettings, CaptionStyle, ExportSettings
 # General Application Constants
 # --------------------------------------------------------------------------- #
 APP_NAME = "Viral Video Clipper"
-PIPELINE_VERSION = 1
+PIPELINE_VERSION = 2
 
 VIDEO_EXTS: set[str] = {
     ".mp4",
