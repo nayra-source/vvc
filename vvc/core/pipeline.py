@@ -105,25 +105,38 @@ class AnalysisPipeline:
             self.emit.progress("audio_extract", 0.05, "Audio extraction complete")
             self.cancel.raise_if_cancelled()
 
-            # 4. Concurrently run visual analysis and transcription
+            # 4. Pre-decode WAV once and share float32 mono array between transcription and audio analysis
+            audio_samples: np.ndarray | None = None
+            audio_sr = 16000
+            if wav_path is not None and info.has_audio:
+                audio_samples, audio_sr = load_wav_mono(wav_path)
+
+            # 5. Concurrently run visual analysis (thread-capped) and transcription
             visual_features: VisualFeatures | None = None
             transcript: Transcript | None = None
 
             def _run_visual() -> VisualFeatures:
-                def _on_visual(frac: float, msg: str = "") -> None:
-                    # maps visual 0..1 to overall 0.05..0.85
-                    overall = 0.05 + max(0.0, min(1.0, frac)) * (0.85 - 0.05)
-                    _update_combined_progress("visual", overall, f"Visual: {msg}" if msg else "Visual analysis")
+                import cv2
 
-                return analyze_visual(
-                    video=resolved_video,
-                    info=info,
-                    models_dir=self.dirs.models,
-                    assets=assets_dir(),
-                    cancel=self.cancel,
-                    on_progress=_on_visual,
-                    log=self.emit.log_fn(),
-                )
+                prev_threads = cv2.getNumThreads()
+                cv2.setNumThreads(2)
+                try:
+                    def _on_visual(frac: float, msg: str = "") -> None:
+                        # maps visual 0..1 to overall 0.05..0.85
+                        overall = 0.05 + max(0.0, min(1.0, frac)) * (0.85 - 0.05)
+                        _update_combined_progress("visual", overall, f"Visual: {msg}" if msg else "Visual analysis")
+
+                    return analyze_visual(
+                        video=resolved_video,
+                        info=info,
+                        models_dir=self.dirs.models,
+                        assets=assets_dir(),
+                        cancel=self.cancel,
+                        on_progress=_on_visual,
+                        log=self.emit.log_fn(),
+                    )
+                finally:
+                    cv2.setNumThreads(prev_threads)
 
             def _run_transcription() -> Transcript:
                 if wav_path is None or not info.has_audio:
@@ -142,8 +155,9 @@ class AnalysisPipeline:
                     overall = 0.05 + max(0.0, min(1.0, frac)) * (0.80 - 0.05)
                     _update_combined_progress("transcribe", overall, f"Transcribing: {msg}" if msg else "Transcribing")
 
+                audio_in: Path | np.ndarray = audio_samples if audio_samples is not None else wav_path
                 return self._transcriber.transcribe(
-                    wav_path=wav_path,
+                    audio_in,
                     language=self.settings.language,
                     cancel=self.cancel,
                     on_progress=_on_transcribe,
@@ -157,13 +171,12 @@ class AnalysisPipeline:
                 visual_features = future_visual.result()
                 transcript = future_transcribe.result()
 
-            # 5. Audio Features
+            # 6. Audio Features (reusing pre-decoded audio_samples)
             self.cancel.raise_if_cancelled()
             _update_combined_progress("audio_features", 0.85, "Analyzing audio dynamics...")
 
-            if wav_path is not None and info.has_audio:
-                samples, sr = load_wav_mono(wav_path)
-                audio_features = analyze_audio(samples, sr, hop_s=0.1, cancel=self.cancel)
+            if audio_samples is not None and info.has_audio:
+                audio_features = analyze_audio(audio_samples, audio_sr, hop_s=0.1, cancel=self.cancel)
             else:
                 audio_features = AudioFeatures(
                     hop_s=0.1,
