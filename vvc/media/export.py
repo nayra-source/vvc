@@ -686,7 +686,7 @@ def export_clips(
                     encoders = available_encoders(hw.ffmpeg_path)
                     choice = select_video_encoder(settings.ext, hw, settings.use_hw_encoder, encoders)
                     actual_encoder = choice.name
-                    v_args = video_args(choice, settings.quality, out_w, out_h, fps, video)
+                    v_args = video_args(choice, settings.quality, out_w, out_h, fps)
                     a_enc = pick_audio_encoder(settings.ext, encoders)
                     a_args = audio_args(a_enc)
 

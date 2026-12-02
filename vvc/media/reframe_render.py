@@ -124,5 +124,11 @@ def render_reframed(
         dec.wait()
         enc_rc = enc.wait()
         enc_err = enc.stderr.read().decode("utf-8", errors="replace").strip() if enc.stderr else ""
+        for pipe in (dec.stderr, enc.stderr):
+            if pipe:
+                try:
+                    pipe.close()
+                except Exception:
+                    pass
         if enc_rc != 0:
             raise RuntimeError(enc_err or f"Encoder exited with code {enc_rc}")
