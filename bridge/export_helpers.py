@@ -57,6 +57,13 @@ def compose_name_template(naming: dict[str, Any] | None, clip_count: int, fallba
     raw_base = str(naming.get("base_name") or "Clip").strip() or "Clip"
     # Escape literal braces so Python str.format does not treat them as placeholders.
     escaped_base = raw_base.replace("{", "{{").replace("}", "}}")
+    if (
+        clip_count == 1
+        and raw_base != "Clip"
+        and not naming.get("add_score_prefix")
+        and not naming.get("add_source_stem")
+    ):
+        return escaped_base
     width = max(2, len(str(max(1, clip_count))))
 
     parts: list[str] = []
@@ -156,6 +163,7 @@ def run_export_with_conflicts(
     conflict_mode: str,
     emit: Emitter,
     cancel: CancelToken,
+    models_dir: Path | None = None,
 ) -> list[ExportResult]:
     """Execute export with replace / keep_both / skip conflict semantics."""
     if settings.output_dir is None:
@@ -195,6 +203,8 @@ def run_export_with_conflicts(
                 hw=hw,
                 emit=emit,
                 cancel=cancel,
+                models_dir=models_dir,
+                audio=analysis.audio,
             )
         by_id = {r.clip_id: r for r in exported}
         by_id.update(skipped_results)
@@ -212,6 +222,8 @@ def run_export_with_conflicts(
             hw=hw,
             emit=emit,
             cancel=cancel,
+            models_dir=models_dir,
+            audio=analysis.audio,
         )
 
     if conflict_mode == "replace":
@@ -232,6 +244,8 @@ def run_export_with_conflicts(
                 hw=hw,
                 emit=emit,
                 cancel=cancel,
+                models_dir=models_dir,
+                audio=analysis.audio,
             )
             cancel.raise_if_cancelled()
             for _, bak, _ in backups:
@@ -264,4 +278,6 @@ def run_export_with_conflicts(
         hw=hw,
         emit=emit,
         cancel=cancel,
+        models_dir=models_dir,
+        audio=analysis.audio,
     )

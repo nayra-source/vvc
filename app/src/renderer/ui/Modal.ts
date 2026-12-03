@@ -2,6 +2,8 @@ export interface ModalOptions {
   title: string;
   body: HTMLElement;
   footer?: HTMLElement;
+  closeOnBackdrop?: boolean;
+  closeOnEscape?: boolean;
   onClose?: () => void;
 }
 
@@ -62,7 +64,7 @@ export function createModal(opts: ModalOptions): ModalHandle {
   };
 
   const onKeyDown = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && opts.closeOnEscape !== false) {
       e.preventDefault();
       close();
     }
@@ -71,7 +73,7 @@ export function createModal(opts: ModalOptions): ModalHandle {
   window.addEventListener('keydown', onKeyDown);
   closeBtn.addEventListener('click', close);
   backdrop.addEventListener('click', (e) => {
-    if (e.target === backdrop) {
+    if (e.target === backdrop && opts.closeOnBackdrop !== false) {
       close();
     }
   });

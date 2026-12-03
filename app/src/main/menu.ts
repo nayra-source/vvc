@@ -60,35 +60,19 @@ export function installAppMenu(win: BrowserWindow): void {
       label: 'View',
       submenu: [
         {
-          label: 'Source',
+          label: 'Add Video',
           accelerator: 'CmdOrCtrl+1',
           click: () => sendShortcut('workspace:source'),
         },
         {
-          label: 'Analyze',
+          label: 'Creating',
           accelerator: 'CmdOrCtrl+2',
           click: () => sendShortcut('workspace:analyze'),
         },
         {
-          label: 'Review',
-          accelerator: 'CmdOrCtrl+3',
-          click: () => sendShortcut('workspace:review'),
-        },
-        {
           label: 'Export',
-          accelerator: 'CmdOrCtrl+4',
+          accelerator: 'CmdOrCtrl+3',
           click: () => sendShortcut('workspace:export'),
-        },
-        { type: 'separator' },
-        {
-          label: 'Toggle Log Drawer',
-          accelerator: 'CmdOrCtrl+L',
-          click: () => sendShortcut('toggle-log'),
-        },
-        {
-          label: 'Command Palette',
-          accelerator: 'CmdOrCtrl+K',
-          click: () => sendShortcut('command-palette'),
         },
         { type: 'separator' },
         { role: 'togglefullscreen' },

@@ -100,12 +100,15 @@ def render_preview_clip(
     out_path: Path,
     cancel: CancelToken | None = None,
     max_height: int = 480,
+    vf_prefix: str = "",
 ) -> Path:
     """Render a lightweight, fast preview video file (ultrafast libx264/aac)."""
     if cancel is not None:
         cancel.raise_if_cancelled()
     dur = max(0.1, end - start)
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    scale_filter = f"scale=-2:{max_height}"
+    vf = f"{vf_prefix},{scale_filter}" if vf_prefix else scale_filter
 
     cmd = [
         str(ffmpeg),
@@ -120,7 +123,7 @@ def render_preview_clip(
         "-t",
         f"{dur:.3f}",
         "-vf",
-        f"scale=-2:{max_height}",
+        vf,
         "-c:v",
         "libx264",
         "-preset",

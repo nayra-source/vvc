@@ -1,8 +1,10 @@
 export type StepId = 1 | 2 | 3;
+export type StepStatus = 'active' | 'completed' | 'disabled' | 'error';
 
 export interface StepperOptions {
   currentStep: StepId;
   maxReachableStep: StepId;
+  stepStatus?: Record<StepId, StepStatus> | undefined;
   onSelectStep: (step: StepId) => void;
 }
 
@@ -17,16 +19,31 @@ export function createStepper(opts: StepperOptions): HTMLElement {
   nav.className = 'stepper';
   nav.setAttribute('aria-label', 'Workflow steps');
 
-  const update = (currentStep: StepId, maxReachableStep: StepId): void => {
+  const update = (currentStep: StepId, maxReachableStep: StepId, stepStatus?: Record<StepId, StepStatus>): void => {
     nav.replaceChildren();
     STEPS.forEach((step, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      const isActive = step.id === currentStep;
-      const isClickable = step.id <= maxReachableStep && step.id !== currentStep;
+      const derivedStatus: StepStatus =
+        stepStatus?.[step.id] ??
+        (step.id === currentStep ? 'active' : step.id <= maxReachableStep ? 'completed' : 'disabled');
+      const isActive = derivedStatus === 'active' || derivedStatus === 'error';
+      const isDisabled = derivedStatus === 'disabled' || step.id > maxReachableStep;
+      const isClickable = !isDisabled && !isActive && step.id <= maxReachableStep;
 
-      btn.className = `stepper__step${isActive ? ' is-active' : ''}`;
-      btn.disabled = !isClickable && !isActive;
+      const stateClass =
+        derivedStatus === 'error'
+          ? ' is-active is-error'
+          : isActive
+            ? ' is-active'
+            : isDisabled
+              ? ' is-disabled'
+              : ' is-completed';
+      btn.className = `stepper__step${stateClass}`;
+      btn.disabled = isDisabled;
+      if (isDisabled) {
+        btn.setAttribute('aria-disabled', 'true');
+      }
       if (isActive) {
         btn.setAttribute('aria-current', 'step');
       }
@@ -57,6 +74,6 @@ export function createStepper(opts: StepperOptions): HTMLElement {
     });
   };
 
-  update(opts.currentStep, opts.maxReachableStep);
+  update(opts.currentStep, opts.maxReachableStep, opts.stepStatus);
   return nav;
 }

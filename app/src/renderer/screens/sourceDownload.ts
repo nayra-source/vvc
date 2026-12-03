@@ -1,7 +1,7 @@
 import { client, toMediaUrl } from '../api/client';
 import type { StreamInfoSummary } from '../api/types';
 import { store, type AppStoreState } from '../state/store';
-import { createButton, createModal, createProgressBar, type ModalHandle, type ToastManager } from '../ui';
+import { createButton, createModal, createProgressBar, openConfirmModal, openConflictModal, type ModalHandle, type ToastManager } from '../ui';
 
 let activeModal: ModalHandle | null = null;
 let modalContainer: HTMLDivElement | null = null;
@@ -47,18 +47,67 @@ async function ensureDefaultDownloadFolder(): Promise<string> {
   return fallback;
 }
 
-function getQualityOptions(summary: StreamInfoSummary): Array<{ label: string; cap: number | null; mode: 'auto' | 'copy' }> {
-  const heights = Array.from(new Set(summary.available.map(([, h]) => h).filter((h) => h > 0))).sort((a, b) => b - a);
-  if (heights.length === 0) {
-    return [{ label: 'Best available', cap: null, mode: 'auto' }];
-  }
-  return heights.map((h) => ({ label: `${h}p`, cap: h, mode: 'auto' as const }));
+const QUALITY_TIERS: ReadonlyArray<{ cap: number; label: string; minH: number; maxH: number }> = [
+  { cap: 2160, label: '4K (2160p)', minH: 1800, maxH: 2600 },
+  { cap: 1440, label: '2K (1440p)', minH: 1250, maxH: 1799 },
+  { cap: 1080, label: 'Full HD (1080p)', minH: 950, maxH: 1249 },
+  { cap: 720, label: 'HD (720p)', minH: 620, maxH: 949 },
+  { cap: 480, label: 'SD (480p)', minH: 410, maxH: 619 },
+  { cap: 360, label: 'Low (360p)', minH: 280, maxH: 409 },
+];
+
+interface QualityOption {
+  label: string;
+  cap: number | null;
+  mode: 'auto' | 'copy';
+  disabled: boolean;
 }
 
-function pickDefaultCap(heights: number[]): number | null {
-  if (heights.length === 0) return null;
-  const preferred = heights.find((h) => h <= 1080);
-  return preferred ?? heights[0] ?? null;
+function getQualityOptions(summary: StreamInfoSummary): QualityOption[] {
+  const streams = summary.available
+    .filter(([h]) => h > 0)
+    .map(([h, fps]) => ({ h, fps: Math.round(fps || 0) }));
+
+  const fallbackMax = summary.max_height > 0 ? summary.max_height : 0;
+
+  const tierOptions: QualityOption[] = QUALITY_TIERS.map((tier) => {
+    const matches = streams.filter((s) => s.h >= tier.minH && s.h <= tier.maxH);
+    const bestFps = matches.reduce((acc, s) => Math.max(acc, s.fps), 0);
+    const supported = streams.length > 0 ? matches.length > 0 : fallbackMax >= tier.minH;
+
+    if (!supported) {
+      return {
+        label: `${tier.label} — Not available`,
+        cap: tier.cap,
+        mode: 'auto',
+        disabled: true,
+      };
+    }
+
+    const fpsTag = bestFps >= 45 ? ` · ${bestFps}fps` : '';
+    return {
+      label: `${tier.label}${fpsTag}`,
+      cap: tier.cap,
+      mode: 'auto',
+      disabled: false,
+    };
+  });
+
+  if (tierOptions.some((o) => !o.disabled)) {
+    return tierOptions;
+  }
+
+  // Fallback for very low-res videos (<280p) or streams without height metadata
+  const maxStreamH = streams.reduce((acc, s) => Math.max(acc, s.h), fallbackMax);
+  if (maxStreamH > 0) {
+    return [{ label: `${maxStreamH}p`, cap: maxStreamH, mode: 'auto', disabled: false }, ...tierOptions];
+  }
+  return [{ label: 'Best available', cap: null, mode: 'auto', disabled: false }, ...tierOptions];
+}
+
+function pickDefaultCap(options: QualityOption[]): number | null {
+  const firstEnabled = options.find((o) => !o.disabled);
+  return firstEnabled ? firstEnabled.cap : null;
 }
 
 function renderModalBody(state: AppStoreState, toasts: ToastManager): void {
@@ -122,8 +171,9 @@ function renderModalBody(state: AppStoreState, toasts: ToastManager): void {
 
     // Quality dropdown
     const options = getQualityOptions(s);
-    if (selectedCap === null && options[0]) {
-      selectedCap = pickDefaultCap(options.map((o) => o.cap).filter((c): c is number => c !== null));
+    const selectedStillValid = options.some((o) => !o.disabled && o.cap === selectedCap);
+    if (!selectedStillValid) {
+      selectedCap = pickDefaultCap(options);
     }
     const qualField = document.createElement('div');
     qualField.className = 'vvc-field';
@@ -138,7 +188,8 @@ function renderModalBody(state: AppStoreState, toasts: ToastManager): void {
       const o = document.createElement('option');
       o.value = opt.cap === null ? '' : String(opt.cap);
       o.textContent = opt.label;
-      if (opt.cap === selectedCap) {
+      o.disabled = opt.disabled;
+      if (!opt.disabled && opt.cap === selectedCap) {
         o.selected = true;
       }
       qualSelect.appendChild(o);
@@ -230,6 +281,7 @@ export async function triggerDownloadFetch(urlOverride?: string, toasts?: ToastM
 }
 
 export async function openDownloadModal(url: string, toasts: ToastManager): Promise<void> {
+  selectedCap = null;
   await ensureDefaultDownloadFolder();
 
   if (activeModal) {
@@ -248,35 +300,84 @@ export async function openDownloadModal(url: string, toasts: ToastManager): Prom
     variant: 'ghost',
     onClick: () => {
       if (store.getState().activeTask?.kind.startsWith('download')) {
-        void client.downloadCancel();
+        openConfirmModal({
+          title: 'Cancel download?',
+          message: 'A download is currently in progress. Are you sure you want to cancel it?',
+          confirmLabel: 'Cancel download',
+          cancelLabel: 'Continue',
+          onConfirm: () => {
+            void client.downloadCancel();
+            activeModal?.close();
+          },
+        });
+        return;
       }
       activeModal?.close();
     },
   });
+
+  const startDownload = (conflictPolicy: 'keep_both' | 'replace'): void => {
+    const s = store.getState();
+    const dl = s.download;
+    if (!dl.summary || !dl.folder) return;
+    store.updateDownload({ error: null, progress: { stage: 'starting', fraction: 0, downloaded_bytes: 0, total_bytes: null, speed_bps: null, eta_s: null } });
+    void client.downloadStart({
+      url: dl.url,
+      folder: dl.folder,
+      file_stem: sanitizeFileStemClient(dl.summary.title || 'video'),
+      mode: selectedMode,
+      profile: 3,
+      cap: selectedCap,
+      speed: 'fast',
+      conflict_policy: conflictPolicy,
+      add_height_to_name: false,
+    }).catch((err) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      store.updateDownload({ error: { code: 'start_failed', message: msg, hint: '', action: 'retry' } });
+    });
+  };
 
   const downloadBtn = createButton({
     label: 'Download',
     variant: 'sm',
     disabled: true,
     onClick: () => {
-      const s = store.getState();
-      const dl = s.download;
-      if (!dl.summary || !dl.folder) return;
-      store.updateDownload({ error: null, progress: { stage: 'starting', fraction: 0, downloaded_bytes: 0, total_bytes: null, speed_bps: null, eta_s: null } });
-      void client.downloadStart({
-        url: dl.url,
-        folder: dl.folder,
-        file_stem: sanitizeFileStemClient(dl.summary.title || 'video'),
-        mode: selectedMode,
-        profile: 3,
-        cap: selectedCap,
-        speed: 'fast',
-        conflict_policy: 'keep_both',
-        add_height_to_name: false,
-      }).catch((err) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        store.updateDownload({ error: { code: 'start_failed', message: msg, hint: '', action: 'retry' } });
-      });
+      void (async () => {
+        const s = store.getState();
+        const dl = s.download;
+        if (!dl.summary || !dl.folder) return;
+        const stem = sanitizeFileStemClient(dl.summary.title || 'video');
+        try {
+          const preflight = await client.downloadPreflight({
+            url: dl.url,
+            folder: dl.folder,
+            stem,
+            mode: selectedMode,
+            cap: selectedCap,
+            add_height_to_name: false,
+          });
+          if (!preflight.ok) {
+            toasts.show(preflight.message || 'Could not prepare download.', 'warn');
+            return;
+          }
+          if (preflight.exists) {
+            openConflictModal({
+              title: 'Video already exists',
+              message: 'A file with this name is already in your save folder. Would you like to keep both or replace the existing file?',
+              filenames: [preflight.filename || `${stem}.mov`],
+              onResolve: (choice) => {
+                if (choice === 'keep_both' || choice === 'replace') {
+                  startDownload(choice);
+                }
+              },
+            });
+            return;
+          }
+        } catch {
+          // If preflight check fails unexpectedly, proceed with safe keep_both
+        }
+        startDownload('keep_both');
+      })();
     },
   });
 
@@ -301,6 +402,8 @@ export async function openDownloadModal(url: string, toasts: ToastManager): Prom
     title: 'Download video',
     body: modalContainer,
     footer,
+    closeOnBackdrop: false,
+    closeOnEscape: false,
     onClose: () => {
       unsub();
       activeModal = null;

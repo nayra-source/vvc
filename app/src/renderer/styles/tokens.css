@@ -40,6 +40,7 @@
   --accent-hi: #ec6f4d;
   --accent-lo: #de6146;
   --accent-red: #e63b0e;
+  --accent-gold: #ffd400;
   --accent-grad: linear-gradient(135deg, var(--accent-hi), var(--accent-lo));
 
   /* Text */

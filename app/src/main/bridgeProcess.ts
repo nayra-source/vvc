@@ -50,13 +50,23 @@ function isStreamGoneError(err: unknown): boolean {
 }
 
 function augmentedPath(basePath: string | undefined): string {
-  if (process.platform === 'win32') return basePath ?? '';
-  const extra = ['/opt/homebrew/bin', '/usr/local/bin', '/opt/local/bin'];
-  const parts = (basePath ?? '').split(':').filter(Boolean);
-  for (const dir of extra) {
-    if (!parts.includes(dir)) parts.unshift(dir);
+  const sep = path.delimiter;
+  const parts = (basePath ?? '').split(sep).filter(Boolean);
+  const extra: string[] = [];
+  if (process.platform === 'darwin') {
+    extra.push('/opt/homebrew/bin', '/usr/local/bin', '/opt/local/bin');
+    extra.push(path.join(app.getPath('appData'), 'ViralVideoClipper', 'bin'));
+  } else if (process.platform === 'linux') {
+    const xdgData = process.env.XDG_DATA_HOME || path.join(app.getPath('home'), '.local', 'share');
+    extra.push(path.join(xdgData, 'ViralVideoClipper', 'bin'));
+    extra.push(path.join(app.getPath('home'), '.local', 'bin'), '/usr/local/bin', '/usr/bin');
+  } else if (process.platform === 'win32') {
+    extra.push(path.join(app.getPath('appData'), 'ViralVideoClipper', 'bin'));
   }
-  return parts.join(':');
+  for (const dir of extra) {
+    if (dir && !parts.includes(dir)) parts.unshift(dir);
+  }
+  return parts.join(sep);
 }
 
 export class BridgeProcess {

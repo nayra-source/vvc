@@ -337,6 +337,8 @@ def serialize_event(event: Event, task_id: str | None = None) -> dict[str, Any]:
         base["fraction"] = float(event.fraction)
         base["message"] = event.message
         base["eta_s"] = float(event.eta_s) if event.eta_s is not None else None
+        if event.telemetry is not None:
+            base["telemetry"] = event.telemetry
     elif isinstance(event, ItemEvent):
         base["type"] = "item"
         base["name"] = event.name

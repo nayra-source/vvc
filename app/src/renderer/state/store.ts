@@ -17,6 +17,7 @@ import type {
   DownloadUserError,
   ExportResult,
   HardwareInfoSummary,
+  ProgressTelemetry,
   ScoredClip,
   StreamInfoSummary,
   UiPrefs,
@@ -106,6 +107,7 @@ export interface ActiveTaskState {
   fraction: number;
   message: string;
   eta_s: number | null;
+  telemetry?: ProgressTelemetry | undefined;
 }
 
 export interface RankParamsSnapshot {
@@ -142,11 +144,18 @@ export interface AppStoreState {
   exportQueue: ExportQueueItem[];
   lastRankedParams: RankParamsSnapshot | null;
   activeTask: ActiveTaskState | null;
+  analysisError: string | null;
   statusMessage: string;
   logDrawerOpen: boolean;
   logs: Array<{ level: string; text: string }>;
   cacheBytes: number;
   ollamaStatus: 'untested' | 'ok' | 'offline';
+  assetProvisioning: {
+    status: 'idle' | 'running' | 'error' | 'ready';
+    fraction: number;
+    message: string;
+    error: string | null;
+  };
   download: DownloadSlice;
 }
 
@@ -177,11 +186,18 @@ const initialState: AppStoreState = {
   exportQueue: [],
   lastRankedParams: null,
   activeTask: null,
+  analysisError: null,
   statusMessage: 'Starting…',
   logDrawerOpen: false,
   logs: [],
   cacheBytes: 0,
   ollamaStatus: 'untested',
+  assetProvisioning: {
+    status: 'idle',
+    fraction: 0,
+    message: '',
+    error: null,
+  },
   download: structuredClone(DEFAULT_DOWNLOAD_SLICE),
 };
 
@@ -247,8 +263,10 @@ class Store {
       videoThumbPath: null,
       analysis: null,
       clips: [],
+      removedClips: [],
       results: [],
       lastRankedParams: null,
+      analysisError: null,
       statusMessage: `Loaded ${video.path.split(/[/\\]/).pop() ?? video.path}`,
     });
   }
