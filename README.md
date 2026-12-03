@@ -2,7 +2,7 @@
   <img src="./assets/vvc-emblem.svg" alt="Viral Video Clipper logo" width="120">
 </p>
 
-<h1 align="center">Viral Video Clipper (v1.3.0)</h1>
+<h1 align="center">Viral Video Clipper (v1.3.1)</h1>
 
 <p align="center">
   <strong>Turn long videos into short, ready-to-post vertical clips. Automatically, and entirely on your own computer.</strong>
@@ -34,7 +34,7 @@ Everything runs **100% locally**. Your videos are never uploaded anywhere, and t
 ## Install & Run on Each OS
 
 ### macOS (Apple Silicon)
-1. **Download:** Grab `vvc-1.3.0-macos-arm64.dmg` (or `.zip`) from [**GitHub Releases**](https://github.com/nayra-source/vvc/releases/latest).
+1. **Download:** Grab `vvc-1.3.1-macos-arm64.dmg` (or `.zip`) from [**GitHub Releases**](https://github.com/nayra-source/vvc/releases/latest).
 2. **Install & Launch:** Open the `.dmg` and drag **Viral Video Clipper** to **Applications**. On first launch, unsigned/ad-hoc builds trigger Gatekeeper — open **System Settings → Privacy & Security** and click **Open Anyway** once.
 3. **First-Run Auto-Setup:** VVC checks for FFmpeg, Deno, YuNet, Light-ASD, and Whisper `base` in your per-user app-data folder (`~/Library/Application Support/ViralVideoClipper`). Any missing component is downloaded automatically once with a *"Getting things ready…"* progress bar; subsequent runs work completely offline.
 4. **Create Clips (3 Steps):**
@@ -48,7 +48,7 @@ Everything runs **100% locally**. Your videos are never uploaded anywhere, and t
 6. **Troubleshooting & Cache Reset:** If offline on first run, connect to the internet and click **Retry setup**. To reset cached analyses/models, delete `~/Library/Caches/ViralVideoClipper/`.
 
 ### Windows (64-bit)
-1. **Download:** Grab `vvc-1.3.0-windows-x64.exe` from [**GitHub Releases**](https://github.com/nayra-source/vvc/releases/latest).
+1. **Download:** Grab `vvc-1.3.1-windows-x64.exe` from [**GitHub Releases**](https://github.com/nayra-source/vvc/releases/latest).
 2. **Install & Launch:** Run the installer. If Windows SmartScreen displays *"Windows protected your PC"*, click **More info** → **Run anyway**.
 3. **First-Run Auto-Setup:** Missing runtime tools or AI models are automatically downloaded into `%APPDATA%\ViralVideoClipper` on first use; subsequent runs work offline from cache.
 4. **Create Clips (3 Steps):** Same 3-step workflow (`Ctrl+O` to open, `Ctrl+Shift+D` for link, `Space` to play/pause inline card previews, `Ctrl+1/2/3` to switch steps).
@@ -59,11 +59,11 @@ Everything runs **100% locally**. Your videos are never uploaded anywhere, and t
 6. **Troubleshooting & Cache Reset:** If antivirus quarantines `vvc-bridge.exe` or downloaded binaries, allow-list `%APPDATA%\ViralVideoClipper`. To reset cache, delete `%LOCALAPPDATA%\ViralVideoClipper\Cache\`.
 
 ### Linux (`x64`)
-1. **Download:** Grab `vvc-1.3.0-linux-x64.AppImage` from [**GitHub Releases**](https://github.com/nayra-source/vvc/releases/latest).
+1. **Download:** Grab `vvc-1.3.1-linux-x64.AppImage` from [**GitHub Releases**](https://github.com/nayra-source/vvc/releases/latest).
 2. **Install & Launch:**
    ```bash
-   chmod +x vvc-1.3.0-linux-x64.AppImage
-   ./vvc-1.3.0-linux-x64.AppImage
+   chmod +x vvc-1.3.1-linux-x64.AppImage
+   ./vvc-1.3.1-linux-x64.AppImage
    ```
    *(Pass `--no-sandbox` if your kernel restricts Electron's SUID sandbox.)*
 3. **First-Run Auto-Setup:** Any missing tools/models are automatically downloaded into `~/.local/share/ViralVideoClipper` once; offline runs work from cache afterward.
@@ -76,7 +76,7 @@ Everything runs **100% locally**. Your videos are never uploaded anywhere, and t
 
 ---
 
-## Upgrading & Breaking Changes (v1.3.0)
+## Upgrading & Breaking Changes (v1.3.1)
 
 - **`PIPELINE_VERSION` 1 → 2:** Analysis caches created by v1.x are automatically invalidated and purged on next save. Previously analyzed videos show *"Re-analyzing (app updated)..."* on first run and will take full analysis time once.
 - **`ExportSettings.speaker_focus` (`bool = True`):** Smart Speaker Focus (Light-ASD active-speaker reframing) is now enabled by default. Old saved settings files load safely with `speaker_focus = True`, and you can toggle it anytime on the Export screen.

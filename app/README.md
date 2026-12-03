@@ -1,6 +1,6 @@
 # Viral Video Clipper — Electron Studio UI
 
-Desktop application for **Viral Video Clipper (v1.3.0)** built with Electron, strict vanilla TypeScript, HTML, and CSS, communicating with the local Python `vvc` backend over newline-delimited JSON-RPC 2.0 (`bridge/server.py` / PyInstaller `vvc-bridge`).
+Desktop application for **Viral Video Clipper (v1.3.1)** built with Electron, strict vanilla TypeScript, HTML, and CSS, communicating with the local Python `vvc` backend over newline-delimited JSON-RPC 2.0 (`bridge/server.py` / PyInstaller `vvc-bridge`).
 
 ## 3-Step Workflow
 
