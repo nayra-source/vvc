@@ -33,6 +33,7 @@ hiddenimports = [
     "cv2",
     "numpy",
     "scipy",
+    "torch",
     "huggingface_hub",
 ]
 
@@ -42,7 +43,8 @@ def _is_test_asset(dst: str) -> bool:
     return (
         "/tests/" in f"/{norm}/"
         or "/test/" in f"/{norm}/"
-        or norm.startswith(("tests/", "test/"))
+        or "/include/" in f"/{norm}/"
+        or norm.startswith(("tests/", "test/", "torch/include/", "torch/test/"))
     )
 
 
@@ -54,6 +56,7 @@ _pkgs = [
     "av",
     "cv2",
     "scipy",
+    "torch",
     "vaderSentiment",
     "yt_dlp",
     "yt_dlp_ejs",
@@ -80,6 +83,10 @@ hiddenimports += collect_submodules("yt_dlp.extractor")
 yunet_onnx = ROOT / "assets" / "face_detection_yunet_2023mar.onnx"
 if yunet_onnx.is_file():
     datas.append((str(yunet_onnx), "assets"))
+
+light_asd_model = ROOT / "assets" / "light_asd_ava.model"
+if light_asd_model.is_file():
+    datas.append((str(light_asd_model), "assets"))
 
 vvc_assets = ROOT / "vvc" / "assets"
 if vvc_assets.is_dir():
