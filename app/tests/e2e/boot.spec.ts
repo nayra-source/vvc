@@ -12,7 +12,7 @@ test('Boot: bridge handshake, 3-step header, CSP, reconnect, clean exit', async 
   const electronApp = await electron.launch({
     args: [path.join(appDir, 'dist', 'main', 'main.js')],
     cwd: appDir,
-    env: makeCleanEnv({ VVC_FAKE_TRANSCRIBER: '1' }),
+    env: makeCleanEnv({ VVC_FAKE_TRANSCRIBER: '1', VVC_SKIP_ASSET_SETUP: '1' }),
   });
 
   const consoleErrors: string[] = [];

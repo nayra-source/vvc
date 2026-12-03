@@ -176,7 +176,7 @@ def handle_analysis_start(ctx: BridgeContext, params: dict[str, Any]) -> dict[st
                 transcriber=_FakeTranscriber(),
             )
             res, clips = pipeline.run(video_path, force=force)
-            _prewarm_clips_sync(ctx, hw, res, clips, cancel=cancel, emit=emit)
+            _prewarm_clips_async(ctx, hw, res, clips)
             return res, clips
     else:
         from bridge.model_handlers import ensure_whisper_model
@@ -207,7 +207,7 @@ def handle_analysis_start(ctx: BridgeContext, params: dict[str, Any]) -> dict[st
                 force=force,
             )
             res, clips = inner_task(cancel, emit)
-            _prewarm_clips_sync(ctx, ctx.hw, res, clips, cancel=cancel, emit=emit)
+            _prewarm_clips_async(ctx, ctx.hw, res, clips)
             return res, clips
 
     task_id = ctx.next_task_id()

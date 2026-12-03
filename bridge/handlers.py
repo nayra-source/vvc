@@ -216,9 +216,10 @@ def handle_app_init(ctx: BridgeContext, _params: dict[str, Any]) -> dict[str, An
     from bridge.model_handlers import is_model_cached
 
     whisper_model = ctx.settings.analysis.whisper_model or "base"
+    skip_setup = os.environ.get("VVC_SKIP_ASSET_SETUP") == "1"
     is_fake = os.environ.get("VVC_FAKE_TRANSCRIBER") == "1"
-    whisper_ready = is_fake or (is_model_cached(whisper_model, ctx.dirs.models) is not None)
-    assets_ready = bool(tools_ok and whisper_ready)
+    whisper_ready = skip_setup or is_fake or (is_model_cached(whisper_model, ctx.dirs.models) is not None)
+    assets_ready = bool(skip_setup or (tools_ok and whisper_ready))
 
     return {
         "protocol_version": PROTOCOL_VERSION,

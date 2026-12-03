@@ -21,7 +21,7 @@ test('Full E2E flow: Add video -> Creating -> Export (Inline preview, Trim, Capt
   const electronApp = await electron.launch({
     args: [path.join(appDir, 'dist', 'main', 'main.js')],
     cwd: appDir,
-    env: makeCleanEnv({ VVC_FAKE_TRANSCRIBER: '1' }),
+    env: makeCleanEnv({ VVC_FAKE_TRANSCRIBER: '1', VVC_SKIP_ASSET_SETUP: '1' }),
   });
 
   try {
@@ -144,6 +144,14 @@ test('Full E2E flow: Add video -> Creating -> Export (Inline preview, Trim, Capt
 
 test('First-run provisioning UI shows friendly offline message and Retry button', async () => {
   const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'vvc-e2e-offline-'));
+  const appDataRoaming = path.join(tmpHome, 'AppData', 'Roaming');
+  const appDataLocal = path.join(tmpHome, 'AppData', 'Local');
+  const xdgConfig = path.join(tmpHome, '.config');
+  const xdgCache = path.join(tmpHome, '.cache');
+  const xdgData = path.join(tmpHome, '.local', 'share');
+  for (const dir of [appDataRoaming, appDataLocal, xdgConfig, xdgCache, xdgData]) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
   const appDir = path.resolve(__dirname, '..', '..');
   const electronApp = await electron.launch({
     args: [path.join(appDir, 'dist', 'main', 'main.js')],
@@ -151,15 +159,13 @@ test('First-run provisioning UI shows friendly offline message and Retry button'
     env: makeCleanEnv({
       HOME: tmpHome,
       USERPROFILE: tmpHome,
-      APPDATA: path.join(tmpHome, 'AppData', 'Roaming'),
-      LOCALAPPDATA: path.join(tmpHome, 'AppData', 'Local'),
-      XDG_CONFIG_HOME: path.join(tmpHome, '.config'),
-      XDG_CACHE_HOME: path.join(tmpHome, '.cache'),
-      XDG_DATA_HOME: path.join(tmpHome, '.local', 'share'),
+      APPDATA: appDataRoaming,
+      LOCALAPPDATA: appDataLocal,
+      XDG_CONFIG_HOME: xdgConfig,
+      XDG_CACHE_HOME: xdgCache,
+      XDG_DATA_HOME: xdgData,
       VVC_NO_SYSTEM_TOOLS: '1',
       VVC_OFFLINE: '1',
-      HTTP_PROXY: 'http://127.0.0.1:9',
-      HTTPS_PROXY: 'http://127.0.0.1:9',
     }),
   });
 
