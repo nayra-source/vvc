@@ -212,6 +212,14 @@ def handle_app_init(ctx: BridgeContext, _params: dict[str, Any]) -> dict[str, An
         tools_error = str(exc)
         ctx.hw = None
 
+    import os
+    from bridge.model_handlers import is_model_cached
+
+    whisper_model = ctx.settings.analysis.whisper_model or "base"
+    is_fake = os.environ.get("VVC_FAKE_TRANSCRIBER") == "1"
+    whisper_ready = is_fake or (is_model_cached(whisper_model, ctx.dirs.models) is not None)
+    assets_ready = bool(tools_ok and whisper_ready)
+
     return {
         "protocol_version": PROTOCOL_VERSION,
         "vvc_version": str(vvc.__version__),
@@ -219,6 +227,7 @@ def handle_app_init(ctx: BridgeContext, _params: dict[str, Any]) -> dict[str, An
         "settings": serialize_app_settings(ctx.settings),
         "hardware": serialize_hardware_info(ctx.hw) if ctx.hw is not None else None,
         "tools_ok": tools_ok,
+        "assets_ready": assets_ready,
         "tools_error": tools_error,
         "bundled_ffmpeg": bundled_ffmpeg_info(),
         "catalog": {

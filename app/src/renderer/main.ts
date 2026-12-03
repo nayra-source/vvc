@@ -167,8 +167,11 @@ async function bootstrap(): Promise<void> {
     if (!needsFullRender && state.workspace === 'source' && state.assetProvisioning.status === 'running') {
       const msgEl = mainHost.querySelector<HTMLElement>('[data-testid="asset-provisioning-msg"]');
       const fillEl = mainHost.querySelector<HTMLElement>('[data-testid="asset-provisioning-fill"]');
+      const pctEl = mainHost.querySelector<HTMLElement>('[data-testid="asset-provisioning-pct"]');
+      const pct = Math.max(4, Math.round(state.assetProvisioning.fraction * 100));
       if (msgEl) msgEl.textContent = state.assetProvisioning.message || 'Getting things ready…';
-      if (fillEl) fillEl.style.width = `${Math.round(state.assetProvisioning.fraction * 100)}%`;
+      if (fillEl) fillEl.style.width = `${pct}%`;
+      if (pctEl) pctEl.textContent = `${pct}%`;
       return;
     }
 
@@ -308,7 +311,7 @@ async function bootstrap(): Promise<void> {
   api.onInitData((raw) => {
     if (isAppInitResult(raw)) {
       store.applyInit(raw);
-      if (!raw.tools_ok) {
+      if (!raw.tools_ok || raw.assets_ready === false) {
         store.update({
           assetProvisioning: {
             status: 'running',
@@ -323,7 +326,7 @@ async function bootstrap(): Promise<void> {
             assetProvisioning: {
               status: 'error',
               fraction: 0,
-              message: 'Setup paused',
+              message: 'Internet connection needed to finish first-time setup',
               error: msg,
             },
           });
@@ -472,7 +475,7 @@ async function bootstrap(): Promise<void> {
           assetProvisioning: {
             status: 'error',
             fraction: 0,
-            message: 'First-time setup needs internet',
+            message: 'Internet connection needed to finish first-time setup',
             error: raw.message || 'Connect to the internet and click Retry to finish setup.',
           },
         });

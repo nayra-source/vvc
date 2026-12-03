@@ -103,7 +103,9 @@ def handle_video_probe(ctx: BridgeContext, params: dict[str, Any]) -> dict[str, 
 
 
 def handle_assets_ensure(ctx: BridgeContext, params: dict[str, Any]) -> dict[str, Any]:
+    import os
     from bridge.handlers import RpcError
+    from bridge.model_handlers import ensure_whisper_model
     from vvc.core.assets import ensure_all_required_assets
 
     if ctx.busy():
@@ -122,6 +124,16 @@ def handle_assets_ensure(ctx: BridgeContext, params: dict[str, Any]) -> dict[str
             emit=emit,
             cancel=cancel,
         )
+        if os.environ.get("VVC_FAKE_TRANSCRIBER") != "1":
+            ensure_whisper_model(
+                whisper_model,
+                ctx.dirs.models,
+                emit=emit,
+                cancel=cancel,
+                kind="assets",
+            )
+        if emit is not None:
+            emit.progress("assets", 0.98, "Almost ready…")
         ctx.hw = detect_hardware(settings=ctx.settings, force_cpu=ctx.settings.force_cpu)
         return res
 

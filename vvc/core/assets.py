@@ -177,6 +177,7 @@ def download_file(
     timeout: tuple[float, float] = (15.0, 60.0),
     on_progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,
+    label: str = "",
 ) -> Path:
     """Download a file via HTTPS with Range resume, retries, SHA-256 check, and atomic rename."""
     if _is_valid_file(dest, sha256=sha256, min_bytes=min_bytes):
@@ -235,15 +236,15 @@ def download_file(
                                 if (now - last_emit_t) >= 0.25 or (frac - last_emit_frac) >= 0.05:
                                     last_emit_t = now
                                     last_emit_frac = frac
-                                    on_progress(frac, f"Downloading {dest.name}...")
+                                    on_progress(frac, label or "Downloading required components…")
 
                 if not _is_valid_file(part, sha256=sha256, min_bytes=min_bytes):
                     part.unlink(missing_ok=True)
-                    raise VVCError(f"Downloaded file '{dest.name}' failed integrity verification.")
+                    raise VVCError("A downloaded component failed verification. Please retry.")
 
                 os.replace(part, dest)
                 if on_progress is not None:
-                    on_progress(1.0, f"{dest.name} ready")
+                    on_progress(1.0, label or "Component ready")
                 return dest
             except VVCError:
                 raise
@@ -330,7 +331,7 @@ def ensure_ffmpeg_tools(
         td_path = Path(td)
         if ff is None:
             if on_progress is not None:
-                on_progress(0.1, "Downloading video engine (ffmpeg)...")
+                on_progress(0.1, "Setting up video engine…")
             arc_name = "ffmpeg.tar.xz" if spec["ffmpeg_url"].endswith(".tar.xz") else "ffmpeg.zip"
             arc = download_file(
                 (spec["ffmpeg_url"],),
@@ -340,6 +341,7 @@ def ensure_ffmpeg_tools(
                 approx_mb=40,
                 on_progress=on_progress,
                 cancel=cancel,
+                label="Setting up video engine…",
             )
             if arc_name.endswith(".tar.xz"):
                 _extract_binary_from_tar_xz(arc, ff_name, ff_dest)
@@ -353,7 +355,7 @@ def ensure_ffmpeg_tools(
 
         if fp is None and not fp_dest.is_file():
             if on_progress is not None:
-                on_progress(0.6, "Downloading video engine (ffprobe)...")
+                on_progress(0.6, "Setting up video engine…")
             arc_name = "ffprobe.tar.xz" if spec["ffprobe_url"].endswith(".tar.xz") else "ffprobe.zip"
             arc = download_file(
                 (spec["ffprobe_url"],),
@@ -363,6 +365,7 @@ def ensure_ffmpeg_tools(
                 approx_mb=30,
                 on_progress=on_progress,
                 cancel=cancel,
+                label="Setting up video engine…",
             )
             if arc_name.endswith(".tar.xz"):
                 _extract_binary_from_tar_xz(arc, fp_name, fp_dest)
@@ -503,7 +506,7 @@ def ensure_all_required_assets(
 
     ff, fp = ensure_ffmpeg_tools(
         dirs.bin,
-        on_progress=_prog(0.05, 0.35, "Preparing video engine..."),
+        on_progress=_prog(0.05, 0.35, "Setting up video engine…"),
         cancel=cancel,
     )
 
@@ -511,20 +514,20 @@ def ensure_all_required_assets(
     if include_deno:
         deno_path = ensure_deno_runtime(
             dirs.bin,
-            on_progress=_prog(0.40, 0.15, "Preparing link downloader..."),
+            on_progress=_prog(0.40, 0.15, "Preparing link downloader…"),
             cancel=cancel,
         )
 
     yunet_path = ensure_yunet_model(
         dirs.models,
-        on_progress=_prog(0.55, 0.10, "Preparing face detector..."),
+        on_progress=_prog(0.55, 0.12, "Preparing smart face framing…"),
         cancel=cancel,
     )
     if yunet_path is None:
         w = {
             "asset": YUNET_NAME,
             "fallback": "haar",
-            "message": "Face detector download unavailable; using built-in fallback.",
+            "message": "Smart face framing unavailable offline; using built-in framing.",
         }
         warnings.append(w)
         if emit is not None:
@@ -532,7 +535,7 @@ def ensure_all_required_assets(
 
     asd_path = ensure_light_asd_model(
         dirs.models,
-        on_progress=_prog(0.65, 0.10, "Preparing speaker focus model..."),
+        on_progress=_prog(0.67, 0.13, "Preparing speaker focus…"),
         cancel=cancel,
     )
     if asd_path is None:
@@ -546,7 +549,7 @@ def ensure_all_required_assets(
             emit.item("asset_warning", w)
 
     if emit is not None:
-        emit.progress("assets", 0.95, "All components ready.")
+        emit.progress("assets", 0.85, "Almost ready…")
 
     return {
         "ok": True,

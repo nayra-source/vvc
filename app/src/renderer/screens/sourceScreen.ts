@@ -119,52 +119,56 @@ export async function probeAndLoadVideo(
 }
 
 export function renderSourceScreen(container: HTMLElement, state: AppStoreState, toasts: ToastManager): void {
-  const screen = document.createElement('div');
-  screen.className = 'screen-add';
-
   if (state.assetProvisioning.status === 'running' || state.assetProvisioning.status === 'error') {
-    const banner = document.createElement('div');
-    banner.className = 'vvc-card asset-provisioning-banner';
-    banner.dataset.testid = 'asset-provisioning-banner';
-    banner.style.marginBottom = '16px';
-    banner.style.padding = '14px 16px';
+    const setupScreen = document.createElement('div');
+    setupScreen.className = 'screen-setup';
 
-    const bTitle = document.createElement('div');
-    bTitle.style.fontWeight = '600';
-    bTitle.style.marginBottom = '6px';
-    bTitle.textContent = state.assetProvisioning.status === 'error'
-      ? 'First-time setup paused'
-      : 'Getting things ready…';
+    const card = document.createElement('div');
+    card.className = 'vvc-card setup-card';
+    card.dataset.testid = 'asset-provisioning-banner';
 
-    const bMsg = document.createElement('div');
-    bMsg.className = 't-helper';
-    bMsg.dataset.testid = 'asset-provisioning-msg';
-    bMsg.textContent = state.assetProvisioning.status === 'error'
-      ? (state.assetProvisioning.error || 'Connect to the internet and try again.')
-      : (state.assetProvisioning.message || 'Downloading required components (one-time setup)…');
+    const isError = state.assetProvisioning.status === 'error';
 
-    banner.append(bTitle, bMsg);
+    const title = document.createElement('h1');
+    title.className = 't-section-title setup-card__title';
+    title.textContent = isError
+      ? 'Internet connection needed to finish first-time setup'
+      : 'Setting up Viral Video Clipper';
 
-    if (state.assetProvisioning.status === 'running') {
+    const msg = document.createElement('p');
+    msg.className = 'setup-card__msg';
+    msg.dataset.testid = 'asset-provisioning-msg';
+    msg.textContent = isError
+      ? 'Connect to the internet and click Retry to continue.'
+      : (state.assetProvisioning.message || 'Preparing smart speech & caption tools…');
+
+    card.append(title, msg);
+
+    if (!isError) {
+      const pct = Math.max(4, Math.round(state.assetProvisioning.fraction * 100));
       const track = document.createElement('div');
-      track.style.height = '6px';
-      track.style.borderRadius = '999px';
-      track.style.background = 'var(--bg-inset)';
-      track.style.overflow = 'hidden';
-      track.style.marginTop = '10px';
+      track.className = 'setup-card__track';
       const fill = document.createElement('div');
+      fill.className = 'setup-card__fill';
       fill.dataset.testid = 'asset-provisioning-fill';
-      fill.style.height = '100%';
-      fill.style.width = `${Math.max(4, Math.round(state.assetProvisioning.fraction * 100))}%`;
-      fill.style.background = 'var(--accent)';
-      fill.style.transition = 'width 200ms ease-out';
+      fill.style.width = `${pct}%`;
       track.appendChild(fill);
-      banner.appendChild(track);
+
+      const meta = document.createElement('div');
+      meta.className = 'setup-card__meta';
+      const note = document.createElement('span');
+      note.textContent = 'This only happens once on first launch.';
+      const pctEl = document.createElement('span');
+      pctEl.dataset.testid = 'asset-provisioning-pct';
+      pctEl.textContent = `${pct}%`;
+      meta.append(note, pctEl);
+
+      card.append(track, meta);
     } else {
-      const retryWrap = document.createElement('div');
-      retryWrap.style.marginTop = '10px';
+      const actions = document.createElement('div');
+      actions.className = 'setup-card__actions';
       const retryBtn = createButton({
-        label: 'Retry setup',
+        label: 'Retry',
         variant: 'sm',
         id: 'btn-asset-retry',
         onClick: () => {
@@ -172,20 +176,30 @@ export function renderSourceScreen(container: HTMLElement, state: AppStoreState,
             assetProvisioning: { status: 'running', fraction: 0.05, message: 'Retrying setup…', error: null },
           });
           void client.assetsEnsure().catch((err) => {
-            const msg = err instanceof Error ? err.message : 'Connect to the internet and try again.';
+            const errMsg = err instanceof Error ? err.message : 'Connect to the internet and try again.';
             store.update({
-              assetProvisioning: { status: 'error', fraction: 0, message: 'Setup paused', error: msg },
+              assetProvisioning: {
+                status: 'error',
+                fraction: 0,
+                message: 'Internet connection needed to finish first-time setup',
+                error: errMsg,
+              },
             });
           });
         },
       });
       retryBtn.el.dataset.testid = 'asset-retry-btn';
-      retryWrap.appendChild(retryBtn.el);
-      banner.appendChild(retryWrap);
+      actions.appendChild(retryBtn.el);
+      card.appendChild(actions);
     }
 
-    screen.appendChild(banner);
+    setupScreen.appendChild(card);
+    container.replaceChildren(setupScreen);
+    return;
   }
+
+  const screen = document.createElement('div');
+  screen.className = 'screen-add';
 
   // 1. Dashed Drop Zone (UI_SPEC.md section 4.1)
   const modKey = document.documentElement.classList.contains('platform-darwin') ? 'Cmd' : 'Ctrl';

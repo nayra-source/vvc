@@ -218,6 +218,7 @@ export interface AppInitResult {
   settings: AppSettings;
   hardware: HardwareInfoSummary | null;
   tools_ok: boolean;
+  assets_ready?: boolean;
   tools_error: string | null;
   catalog: BackendCatalog;
 }

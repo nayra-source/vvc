@@ -1,6 +1,64 @@
 /* ==========================================================================
    Screen 1: Add video
    ========================================================================== */
+.screen-setup {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+}
+
+.setup-card {
+  width: 100%;
+  max-width: 480px;
+  padding: 28px 30px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.setup-card__title {
+  margin: 0;
+}
+
+.setup-card__msg {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.setup-card__track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--bg-inset);
+  overflow: hidden;
+  margin-top: 6px;
+}
+
+.setup-card__fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 999px;
+  transition: width 220ms ease-out;
+}
+
+.setup-card__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.setup-card__actions {
+  margin-top: 6px;
+  display: flex;
+  justify-content: flex-start;
+}
+
 .screen-add {
   width: 100%;
   max-width: 980px;
