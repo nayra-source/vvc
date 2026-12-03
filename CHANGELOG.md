@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.3.0] — 2026-12-03
+### Breaking Changes
+- **Analysis Cache Format (`PIPELINE_VERSION` 1 → 2):** Analysis caches from v1.x are automatically invalidated and purged to support updated visual/audio feature extraction. Previously analyzed videos show *"Re-analyzing (app updated)..."* on first re-run.
+- **`ExportSettings.speaker_focus` (`bool = True`):** Smart Speaker Focus (Light-ASD active-speaker reframing) is enabled by default on new and migrated settings; toggle it on the Export screen.
+- **Legacy Tk GUI Deprecated:** Removed `customtkinter` from `requirements.txt` and `pyproject.toml`. The Electron + TypeScript desktop UI is the sole supported frontend.
+
+### Added
+- **Zero-Manual-Download Auto-Provisioning (`vvc/core/assets.py`):** Automatically downloads missing runtime components (`ffmpeg`, `ffprobe`, `deno`, `face_detection_yunet_2023mar.onnx`, `light_asd_ava.model`, and Whisper models) into per-user app-data directories on first need with HTTPS-only pinned URLs, SHA-256 verification, Range resume, retries, atomic writes, and a friendly *"Getting things ready…"* UI with offline retry.
+- **Inline Card Video Previews:** Each clip card on the Export screen now includes its own 9:16 inline player (play/pause, scrubber, mute toggle, replay, `Space` key toggle, one-at-a-time playback) matching export reframing, silence-trimming, and captions.
+- **Customize Captions on Export:** Added a **Customize captions** button on the Export screen opening `CaptionModal` and updating card previews live.
+- **Clean-Environment CI & Smoke Verification:** Added `tools/smoke_clean.py` and CI `smoke-clean` jobs verifying clean provisioning + offline cached runs across macOS, Windows, and Linux.
+
+### Fixed
+- **Debug Video Leak:** Removed `_debug_asd.mp4` from user export folders; only written to a temp directory when `VVC_DEBUG_ASD=1` is set.
+- **macOS `libavdevice` Conflict:** Enforced `opencv-python-headless` and added `tools/dedupe_macos_dylibs.py` to eliminate duplicate Objective-C class warnings between `cv2` and `av`.
+- **Keyboard Shortcuts:** Aligned `menu.ts` and `renderer/main.ts` for the 3-step UI (`Cmd/Ctrl+1/2/3`, `Cmd/Ctrl+O`, `Cmd/Ctrl+Shift+D`), removing stale 4-tab/LogDrawer/CommandPalette shortcuts.
+- **Hardcoded OS Paths:** Replaced hardcoded `/opt/homebrew/bin`, `python-arm64`, and `/dev/dri/renderD128` assumptions with dynamic platform/render-node discovery and `libx264` fallback.
+
 ## [1.3.1] — 2026-12-02
 ### Changed
 - **UI & Brand Consolidation:** Replaced the legacy 4-tab UI with the 3-step dark workflow (`Add video` → `Creating` → `Export`), coral `V` brand emblem, 3.75s startup splash, Download/Trim/Caption modals, Delete + Undo clip action, and OS-aware window-control padding.

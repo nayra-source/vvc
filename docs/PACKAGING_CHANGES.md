@@ -11,5 +11,6 @@ Per Packaging Rule 1, `vvc/**` remains read-only except for frozen-aware path re
 ## Packaging & Sidecar Additions (Outside `vvc/**`)
 - `bridge/frozen.py`: `is_frozen()`, `resource_dir()`, `configure_frozen_env()` (`HF_HUB_DISABLE_TELEMETRY=1`, `certifi` TLS CA bundle), `configure_bundled_ffmpeg()` (`VVC_FFMPEG`/`VVC_FFPROBE` prepended to `PATH` without mutating user settings).
 - `bridge/model_handlers.py`: `models.status` and `models.ensure` RPC methods + `ensure_whisper_model()` for first-run download progress and `--bundle-model` resource copy.
-- `app/src/main/main.ts`, `bridgeProcess.ts`, `menu.ts`, `ipc.ts`, `SetupModal.ts`, `electron-builder.yml`, `afterPack.cjs`, `afterSign.cjs`: `userData` pinned to `ViralVideoClipper`, packaged sidecar launch, DevTools disabled in production, Electron fuses, inside-out Mach-O signing.
+- `app/src/main/main.ts`, `bridgeProcess.ts`, `menu.ts`, `ipc.ts`, `electron-builder.yml`, `afterPack.cjs`, `afterSign.cjs`: `userData` pinned to `ViralVideoClipper`, packaged sidecar launch, DevTools disabled in production, Electron fuses, inside-out Mach-O signing.
+- `vvc/core/assets.py`: Unified zero-download asset provisioner (`assets.ensure`) for `ffmpeg`/`ffprobe`, `deno`, YuNet, and Light-ASD.
 - `tools/`: `make_icons.ts`, `fetch_ffmpeg.py`, `fetch_model.py`, `freeze_bridge.py`, `make_notices.py`, `audit_package.py`, `build_release.py`.

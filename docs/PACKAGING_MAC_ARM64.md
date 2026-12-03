@@ -45,7 +45,8 @@ All Python packages from `requirements.txt` and their transitive native/runtime 
 | `yt-dlp[default]` | `2026.11.23` | Video downloader (`vvc/download/`) | Lazy extractors (`collect_submodules`); + `brotli`, `mutagen`, `pycryptodomex`, `websockets` | 24 MB |
 | `yt-dlp-ejs` | `0.8.0` | YouTube JS challenge solver | Bundles JS challenge scripts (`collect_all`) | 188 KB |
 
-**Explicitly excluded from `vvc-bridge`:** `tkinter`, `customtkinter`, `darkdetect`, `matplotlib`, `pytest`, `IPython`, `pyright`, `ruff`, `vvc.gui`, and all `tests/` modules.
+- **Explicitly excluded from `vvc-bridge`:** `tkinter`, `customtkinter`, `darkdetect`, `matplotlib`, `pytest`, `IPython`, `pyright`, `ruff`, `vvc.gui`, and all `tests/` modules.
+- **macOS `libavdevice` dedupe:** `tools/dedupe_macos_dylibs.py` deduplicates `cv2/.dylibs/libavdevice*.dylib` against `av/.dylibs/` to prevent Objective-C class collision warnings.
 
 ---
 

@@ -15,7 +15,7 @@
    ```
    models <- config <- platform_utils <- hardware <- core.events <- {analysis/*, media/*} <- {core.cache, core.workers, core.pipeline} <- gui <- main
    ```
-   All `__init__.py` files are empty except `vvc/__init__.py` (`__version__ = "1.3.1"`). No wildcard imports (`import *`).
+   All `__init__.py` files are empty except `vvc/__init__.py` (`__version__ = "1.3.0"`). No wildcard imports (`import *`).
 7. **Stable Signatures**: Names of classes, functions, dataclass fields, and parameters are strictly preserved across tasks.
 
 ---
