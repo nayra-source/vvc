@@ -231,7 +231,10 @@ def main() -> int:
 
             rpc1.call("export.start", {"settings": {"output_dir": str(out_dir_1), "ext": ".mp4", "aspect": "9:16 Vertical", "fit": "crop", "captions": False, "speaker_focus": True}})
             exp1 = rpc1.wait_done("export", timeout_s=120)
-            print(f"[run1] export.start done: {exp1.get('payload')}")
+            exp1_items = exp1.get("payload") or []
+            enc1 = exp1_items[0].get("encoder") if exp1_items else "unknown"
+            print(f"[run1] export.start done: encoder={enc1} payload={exp1_items}")
+            assert exp1_items and exp1_items[0].get("ok") is True and enc1
         finally:
             rpc1.close()
 
