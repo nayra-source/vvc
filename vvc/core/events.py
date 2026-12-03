@@ -100,6 +100,7 @@ class ProgressEvent:
     fraction: float  # OVERALL 0..1
     message: str
     eta_s: float | None = None
+    telemetry: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -159,6 +160,7 @@ class Emitter:
         fraction: float,
         message: str = "",
         eta_s: float | None = None,
+        telemetry: dict[str, Any] | None = None,
     ) -> None:
         """Emit a ProgressEvent with fraction clamped to [0.0, 1.0]."""
         clamped = max(0.0, min(1.0, float(fraction)))
@@ -169,6 +171,7 @@ class Emitter:
                 fraction=clamped,
                 message=message,
                 eta_s=eta_s,
+                telemetry=telemetry,
             )
         )
 

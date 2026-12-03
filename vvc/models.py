@@ -190,7 +190,7 @@ class AnalysisSettings:
     min_score: int = 0
     whisper_model: str = "base"
     device: str = "auto"  # "auto"|"cpu"|"cuda"
-    language: str | None = None  # None = auto-detect
+    language: str | None = "en"  # "en" default; None = auto-detect
     use_llm: bool = False
     ollama_model: str = "qwen2.5:3b"
     ollama_url: str = "http://localhost:11434"
@@ -205,6 +205,7 @@ class ExportSettings:
     aspect: str = "9:16 Vertical"
     fit: str = "Crop to fill"
     face_aware: bool = True
+    speaker_focus: bool = True
     captions: bool = True
     caption_style: CaptionStyle = field(default_factory=CaptionStyle)
     use_hw_encoder: bool = True

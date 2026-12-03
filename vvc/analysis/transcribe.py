@@ -130,7 +130,7 @@ def _build_transcript_from_segments(
 
         if on_progress is not None and total_duration > 0:
             fraction = min(1.0, max(0.0, seg_end / total_duration))
-            on_progress(fraction, f"{seg_end:.1f}s / {total_duration:.1f}s")
+            on_progress(fraction, f"{seg_end:.1f}s / {total_duration:.1f}s ({len(segments)} segments)")
 
     if on_progress is not None:
         on_progress(1.0, "Transcription complete")

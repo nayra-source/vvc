@@ -57,7 +57,7 @@ def score_candidates(
 
         if on_progress is not None and (i % 100) == 0:
             frac = (i / total_cands) * (0.7 if llm is not None else 1.0)
-            on_progress(frac, f"Scored {i}/{total_cands} candidates")
+            on_progress(frac, f"Scored {i}/{total_cands} candidates ({cand.start:.0f}s-{cand.end:.0f}s)")
 
     # Sort candidates by heuristic final score descending
     preliminary.sort(key=lambda item: item[4], reverse=True)
@@ -90,7 +90,7 @@ def score_candidates(
 
             if on_progress is not None:
                 frac = 0.7 + 0.3 * ((idx + 1) / top_k)
-                on_progress(frac, f"LLM hook rating {idx + 1}/{top_k}")
+                on_progress(frac, f"LLM hook rating {idx + 1}/{top_k} ({cand.start:.0f}s-{cand.end:.0f}s)")
 
     # Build final list of ScoredClips
     all_scored: list[ScoredClip] = []
