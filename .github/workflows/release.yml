@@ -37,6 +37,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Verify tag matches repo version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: python3 tools/check_version.py --tag "${GITHUB_REF_NAME}"
+
       - uses: ./.github/actions/setup-vvc
         with:
           install-pyinstaller: "true"
@@ -117,6 +122,20 @@ jobs:
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          python3 -c '
+          import pathlib, re, sys
+          ver = sys.argv[1]
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          m = re.search(rf"^## \[{re.escape(ver)}\].*?(?=^## \[|\Z)", text, re.M | re.S)
+          notes = m.group(0).strip() if m else f"Release v{ver}"
+          pathlib.Path("release_notes.md").write_text(notes + "\n", encoding="utf-8")
+          print(notes)
+          ' "$VER"
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -124,5 +143,5 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           gh release create "$TAG" \
             --title "Viral Video Clipper $TAG" \
-            --generate-notes \
+            --notes-file release_notes.md \
             dist/*
