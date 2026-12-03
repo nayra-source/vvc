@@ -1,6 +1,6 @@
 {
   "name": "viral-video-clipper",
-  "version": "1.3.1",
+  "version": "1.3.0",
   "description": "Viral Video Clipper — 100% local AI video clipper & reframer",
   "main": "dist/main/main.js",
   "private": true,
