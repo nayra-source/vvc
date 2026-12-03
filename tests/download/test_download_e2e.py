@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import functools
 import http.server
-import resource
+try:
+    import resource
+except ImportError:
+    resource = None  # type: ignore[assignment]
 import socketserver
 import subprocess
 import sys
@@ -102,6 +105,8 @@ def _make_emitter() -> tuple[Emitter, list[Event]]:
 
 
 def _rss_mb() -> float:
+    if resource is None:
+        return 0.0
     usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     if sys.platform == "darwin":
         return usage / (1024 * 1024)

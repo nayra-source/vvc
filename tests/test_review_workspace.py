@@ -12,11 +12,17 @@ Tests:
 """
 from __future__ import annotations
 
+import importlib.util
 import subprocess
 import tempfile
 import time
+import unittest
 from typing import Any
 from pathlib import Path
+
+if importlib.util.find_spec("customtkinter") is None:
+    raise unittest.SkipTest("Legacy CustomTkinter GUI removed")
+
 import customtkinter as ctk
 import numpy as np
 from PIL import Image, ImageGrab
