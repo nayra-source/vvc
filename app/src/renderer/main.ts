@@ -8,7 +8,12 @@ import {
   isStreamInfoSummary,
 } from './api/client';
 import type { AnalysisResultSummary, DownloadProgressPayload, ExportResult, ScoredClip, WorkspaceId } from './api/types';
-import { renderAnalyzeScreen, updateAnalyzeProgress } from './screens/analyzeScreen';
+import {
+  flushAnalyzeCaptionSettings,
+  renderAnalyzeScreen,
+  syncAnalyzeCaptionConfig,
+  updateAnalyzeProgress,
+} from './screens/analyzeScreen';
 import { renderExportScreen } from './screens/exportScreen';
 import { sanitizeFileStemClient } from './screens/sourceDownload';
 import { probeAndLoadVideo, renderSourceScreen } from './screens/sourceScreen';
@@ -101,6 +106,7 @@ async function bootstrap(): Promise<void> {
   let lastClipsRef: ScoredClip[] | null = null;
   let lastResultsRef: ExportResult[] | null = null;
   let lastActiveKind: string | null = null;
+  let lastAnalysisComplete = false;
   let lastAnalysisError: string | null = null;
   let lastDlUrl = '';
   let lastAssetStatus: string = 'idle';
@@ -112,6 +118,7 @@ async function bootstrap(): Promise<void> {
     header.update(currentStep, maxStep, deriveStepStatuses(state, currentStep, maxStep));
 
     const activeKind = state.activeTask?.kind ?? null;
+    const analysisComplete = state.analysis !== null;
     const settingsJson = JSON.stringify({
       recent_videos: state.settings?.recent_videos ?? [],
       captions: state.settings?.export.captions ?? true,
@@ -119,6 +126,30 @@ async function bootstrap(): Promise<void> {
       speaker_focus: state.settings?.export.speaker_focus ?? true,
       language: state.settings?.analysis.language ?? 'en',
     });
+
+    // Keep Creating-tab video & color pickers mounted in-place while styling captions
+    const inCreatingCaptionConfig =
+      state.workspace === 'analyze' &&
+      lastWorkspace === 'analyze' &&
+      state.video !== null &&
+      state.video.path === lastVideoPath &&
+      activeKind === null &&
+      lastActiveKind === null &&
+      !analysisComplete &&
+      !lastAnalysisComplete &&
+      state.analysisError === null &&
+      lastAnalysisError === null;
+
+    if (
+      inCreatingCaptionConfig &&
+      (settingsJson !== lastSettingsJson || state.videoThumbPath !== lastThumbPath) &&
+      syncAnalyzeCaptionConfig(mainHost, state)
+    ) {
+      lastSettingsJson = settingsJson;
+      lastThumbPath = state.videoThumbPath;
+      return;
+    }
+
     const needsFullRender =
       state.workspace !== lastWorkspace ||
       (state.video?.path ?? null) !== lastVideoPath ||
@@ -127,6 +158,7 @@ async function bootstrap(): Promise<void> {
       state.clips !== lastClipsRef ||
       state.results !== lastResultsRef ||
       activeKind !== lastActiveKind ||
+      analysisComplete !== lastAnalysisComplete ||
       state.analysisError !== lastAnalysisError ||
       state.assetProvisioning.status !== lastAssetStatus ||
       state.assetProvisioning.error !== lastAssetError ||
@@ -158,6 +190,9 @@ async function bootstrap(): Promise<void> {
     if (!needsFullRender) return;
 
     if (state.workspace !== lastWorkspace) {
+      if (lastWorkspace === 'analyze') {
+        void flushAnalyzeCaptionSettings();
+      }
       releaseMediaElements(mainHost);
     }
 
@@ -168,6 +203,7 @@ async function bootstrap(): Promise<void> {
     lastClipsRef = state.clips;
     lastResultsRef = state.results;
     lastActiveKind = activeKind;
+    lastAnalysisComplete = analysisComplete;
     lastAnalysisError = state.analysisError;
     lastDlUrl = state.download.url;
     lastAssetStatus = state.assetProvisioning.status;

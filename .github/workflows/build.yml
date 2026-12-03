@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     strategy:
@@ -22,9 +26,9 @@ jobs:
 
       - uses: ./.github/actions/setup-vvc
 
-      - name: Install FFmpeg (Linux)
+      - name: Install FFmpeg and system deps (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg xvfb
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg xvfb libgl1 libglib2.0-0 libsndfile1
 
       - name: Install FFmpeg (macOS)
         if: runner.os == 'macOS'
@@ -48,6 +52,7 @@ jobs:
           "$VENV_PY" tools/check_version.py
           "$VENV_PY" tools/make_notices.py --check
           "$VENV_PY" -m unittest discover -s tests -v
+          "$VENV_PY" -m unittest discover -s bridge/tests -v
 
       - name: Build, typecheck, lint, contrast & palette checks
         working-directory: app
@@ -73,6 +78,19 @@ jobs:
           print("Sidecar handshake OK")
           '
 
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/Library/Caches/ms-playwright
+            ~/AppData/Local/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}
+
+      - name: Install Playwright Chromium & system deps
+        working-directory: app
+        run: npx playwright install --with-deps chromium
+
       - name: Run E2E tests (macOS/Windows)
         if: runner.os != 'Linux'
         working-directory: app
@@ -83,7 +101,7 @@ jobs:
         working-directory: app
         run: xvfb-run --auto-servernum npm run test:e2e
 
-      - name: Upload E2E test results & sidecar logs
+      - name: Upload E2E test results, Playwright report & sidecar logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -91,6 +109,7 @@ jobs:
           if-no-files-found: ignore
           path: |
             app/test-results/
+            app/playwright-report/
             ~/.config/ViralVideoClipper/logs/
             ~/.local/state/ViralVideoClipper/log/
             ~/.cache/ViralVideoClipper/logs/

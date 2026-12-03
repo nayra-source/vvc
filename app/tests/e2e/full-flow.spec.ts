@@ -64,14 +64,26 @@ test('Full E2E flow: Add video -> Creating -> Export (Inline preview, Trim, Capt
     const firstPlayer = clipCards.first().locator('[data-testid="clip-player"]');
     await expect(firstPlayer).toBeVisible();
 
-    // 3. Test inline clip preview play/pause & one-at-a-time
+    // 3. Test inline clip preview play/pause & other play buttons disabled while playing
     const firstPlayBtn = clipCards.first().locator('[data-testid="clip-play-btn"]');
     await firstPlayBtn.click();
-    await expect(clipCards.first().locator('video.clip-card__video')).toBeVisible({ timeout: 25_000 });
+    const previewModal = page.locator('.clip-preview-modal');
+    await expect(previewModal.locator('video.clip-card__video')).toBeVisible({ timeout: 25_000 });
     if (initialCount > 1) {
       const secondPlayBtn = clipCards.nth(1).locator('[data-testid="clip-play-btn"]');
+      await expect(secondPlayBtn).toBeDisabled();
+      await previewModal.locator('.clip-card__close-btn').click();
+      await expect(previewModal).toBeHidden();
+      const firstPaused = await clipCards.first().locator('video.clip-card__video').evaluate((v: HTMLVideoElement) => v.paused);
+      expect(firstPaused).toBe(true);
+      await expect(secondPlayBtn).toBeEnabled();
       await secondPlayBtn.click();
-      await expect(clipCards.nth(1).locator('video.clip-card__video')).toBeVisible({ timeout: 25_000 });
+      await expect(previewModal.locator('video.clip-card__video')).toBeVisible({ timeout: 25_000 });
+      await previewModal.locator('.clip-card__close-btn').click();
+      await expect(previewModal).toBeHidden();
+    } else {
+      await previewModal.locator('.clip-card__close-btn').click();
+      await expect(previewModal).toBeHidden();
       const firstPaused = await clipCards.first().locator('video.clip-card__video').evaluate((v: HTMLVideoElement) => v.paused);
       expect(firstPaused).toBe(true);
     }

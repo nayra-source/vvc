@@ -107,6 +107,39 @@ export function updateAnalyzeProgress(_container: HTMLElement, state: AppStoreSt
   }
 }
 
+const CREATING_PROGRESS_MESSAGES: readonly string[] = [
+  'Please be patient — nayra-source will be happy with your earnings.',
+  'Hang tight! nayra-source is crafting your viral clips for free.',
+  'Good things take a moment — nayra-source is rooting for your next viral hit.',
+  'Sit back and relax while nayra-source finds your highest-earning moments.',
+  'Almost there — nayra-source built this free tool to help creators grow and earn.',
+];
+
+function pickCreatingProgressMessage(): string {
+  const idx = Math.floor(Math.random() * CREATING_PROGRESS_MESSAGES.length);
+  return CREATING_PROGRESS_MESSAGES[idx] ?? CREATING_PROGRESS_MESSAGES[0]!;
+}
+
+function startAnalysisTask(videoPath: string, force: boolean, toasts?: ToastManager, label = 'Analyzing video…'): void {
+  if (store.getState().activeTask !== null) return;
+  store.update({
+    analysisError: null,
+    activeTask: {
+      kind: 'analyze',
+      stage: 'probe',
+      fraction: 0,
+      message: 'Starting analysis…',
+      eta_s: null,
+    },
+    statusMessage: label,
+  });
+  void client.analysisStart(videoPath, force).catch((err) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    store.update({ activeTask: null, analysisError: msg, statusMessage: 'Analysis failed' });
+    toasts?.show(`Could not start analysis: ${msg}`, 'danger');
+  });
+}
+
 const CAPTION_PRESETS: ReadonlyArray<{
   id: string;
   label: string;
@@ -115,12 +148,12 @@ const CAPTION_PRESETS: ReadonlyArray<{
   highlight: string;
   position: string;
 }> = [
-  { id: 'classic-gold', label: 'Classic Gold', captions: true, primary: '#FFFFFF', highlight: '#FFD400', position: 'bottom' },
-  { id: 'electric-cyan', label: 'Electric Cyan', captions: true, primary: '#FFFFFF', highlight: '#00E5FF', position: 'bottom' },
-  { id: 'coral-pop', label: 'Coral Pop', captions: true, primary: '#FFFFFF', highlight: '#E5614A', position: 'middle' },
-  { id: 'clean-white', label: 'Clean White', captions: true, primary: '#FFFFFF', highlight: '#FFFFFF', position: 'bottom' },
-  { id: 'none', label: 'No Captions', captions: false, primary: '#FFFFFF', highlight: '#FFD400', position: 'bottom' },
-];
+    { id: 'classic-gold', label: 'Classic Gold', captions: true, primary: '#FFFFFF', highlight: '#FFD400', position: 'bottom' },
+    { id: 'electric-cyan', label: 'Electric Cyan', captions: true, primary: '#FFFFFF', highlight: '#00E5FF', position: 'bottom' },
+    { id: 'coral-pop', label: 'Coral Pop', captions: true, primary: '#FFFFFF', highlight: '#E5614A', position: 'middle' },
+    { id: 'clean-white', label: 'Clean White', captions: true, primary: '#FFFFFF', highlight: '#FFFFFF', position: 'bottom' },
+    { id: 'none', label: 'No Captions', captions: false, primary: '#FFFFFF', highlight: '#FFD400', position: 'bottom' },
+  ];
 
 const CAPTION_LANGUAGES: ReadonlyArray<{ value: string; label: string }> = [
   { value: 'en', label: 'English' },
@@ -137,6 +170,71 @@ const CAPTION_LANGUAGES: ReadonlyArray<{ value: string; label: string }> = [
   { value: 'ar', label: 'Arabic' },
   { value: 'ru', label: 'Russian' },
 ];
+
+const DEFAULT_PREVIEW_WORDS: readonly string[] = ['WAIT', 'UNTIL', 'YOU', 'SEE', 'THIS'];
+
+const PREVIEW_WORDS_BY_LANG: Record<string, readonly string[]> = {
+  en: DEFAULT_PREVIEW_WORDS,
+  auto: DEFAULT_PREVIEW_WORDS,
+  es: ['ESPERA', 'HASTA', 'VER', 'ESTO'],
+  fr: ['ATTENDS', 'DE', 'VOIR', 'ÇA'],
+  de: ['WARTE', 'BIS', 'DU', 'DAS', 'SIEHST'],
+  pt: ['ESPERE', 'ATÉ', 'VER', 'ISSO'],
+  it: ['ASPETTA', 'DI', 'VEDERE', 'QUESTO'],
+  hi: ['रुको', 'ज़रा', 'यह', 'देखो'],
+  ja: ['これ', 'を', '見て', 'みて'],
+  ko: ['이걸', '꼭', '보세요'],
+  zh: ['等等', '你看', '这个'],
+  ar: ['انتظر', 'حتى', 'ترى', 'هذا'],
+  ru: ['ПОДОЖДИ', 'ПОКА', 'УВИДИШЬ', 'ЭТО'],
+};
+
+function getPreviewWords(langCode: string): readonly string[] {
+  return PREVIEW_WORDS_BY_LANG[langCode] ?? DEFAULT_PREVIEW_WORDS;
+}
+
+function normalizeLangForStore(value: string): string | null {
+  return value === 'auto' ? null : value;
+}
+
+function normalizeLangForSelect(value: string | null | undefined): string {
+  if (value === null) return 'auto';
+  if (!value) return 'en';
+  return value;
+}
+
+const configSyncMap = new WeakMap<HTMLElement, (state: AppStoreState) => void>();
+let pendingSettingsTimer: number | null = null;
+let pendingSettingsFlushFn: (() => Promise<void>) | null = null;
+
+export async function flushAnalyzeCaptionSettings(): Promise<void> {
+  if (pendingSettingsTimer !== null) {
+    window.clearTimeout(pendingSettingsTimer);
+    pendingSettingsTimer = null;
+  }
+  const fn = pendingSettingsFlushFn;
+  pendingSettingsFlushFn = null;
+  if (fn) {
+    await fn();
+  }
+}
+
+export function syncAnalyzeCaptionConfig(container: HTMLElement, state: AppStoreState): boolean {
+  const card = container.querySelector<HTMLElement>('.creating-card--config');
+  if (!card || !state.video || card.dataset.videoPath !== state.video.path) {
+    return false;
+  }
+  const video = card.querySelector<HTMLVideoElement>('video.creating-thumb__video');
+  if (video && state.videoThumbPath) {
+    const nextPoster = toMediaUrl(state.videoThumbPath);
+    if (video.poster !== nextPoster) {
+      video.poster = nextPoster;
+    }
+  }
+  const syncFn = configSyncMap.get(card);
+  syncFn?.(state);
+  return true;
+}
 
 export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState, toasts?: ToastManager): void {
   const isAnalyzing = state.activeTask?.kind === 'analyze';
@@ -232,7 +330,7 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
 
     const footnote = document.createElement('p');
     footnote.className = 'creating-footnote';
-    footnote.textContent = 'Live progress updates automatically as each stage finishes.';
+    footnote.textContent = pickCreatingProgressMessage();
 
     const cancelWrap = document.createElement('div');
     cancelWrap.className = 'creating-cancel-wrap';
@@ -288,24 +386,7 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
         label: 'Retry',
         variant: 'sm',
         id: 'btn-analyze-retry',
-        onClick: () => {
-          if (store.getState().activeTask !== null) return;
-          store.update({
-            analysisError: null,
-            activeTask: {
-              kind: 'analyze',
-              stage: 'probe',
-              fraction: 0,
-              message: 'Retrying analysis…',
-              eta_s: null,
-            },
-            statusMessage: 'Retrying analysis…',
-          });
-          void client.analysisStart(videoPath, true).catch((err) => {
-            const msg = err instanceof Error ? err.message : String(err);
-            store.update({ activeTask: null, analysisError: msg, statusMessage: 'Analysis failed' });
-          });
-        },
+        onClick: () => startAnalysisTask(videoPath, true, toasts, 'Retrying analysis…'),
       });
       actions.appendChild(retryBtn.el);
     }
@@ -361,7 +442,14 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
         variant: 'ghost',
         id: 'btn-analyze-reanalyze',
         onClick: () => {
-          void client.analysisStart(videoPath, true).catch(() => undefined);
+          if (store.getState().activeTask !== null) return;
+          openConfirmModal({
+            title: 'Re-analyze video?',
+            message: 'Do you want to analyze this video again?',
+            confirmLabel: 'Re-analyze',
+            cancelLabel: 'Cancel',
+            onConfirm: () => startAnalysisTask(videoPath, true, toasts, 'Re-analyzing video…'),
+          });
         },
       });
       actions.appendChild(reanalyzeBtn.el);
@@ -384,15 +472,21 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
 
   // Pre-analysis configuration state (or empty state if no video loaded)
   if (state.video) {
+    if (syncAnalyzeCaptionConfig(container, state)) {
+      return;
+    }
+
     const videoPath = state.video.path;
     const curSettings = state.settings;
     let captionsEnabled = curSettings?.export.captions ?? true;
     let position = curSettings?.export.caption_style.position || 'bottom';
     let primaryColor = curSettings?.export.caption_style.primary_color || '#FFFFFF';
     let highlightColor = curSettings?.export.caption_style.highlight_color || '#FFD400';
+    let selectedLang = normalizeLangForSelect(curSettings?.analysis.language);
 
     // Replace static thumbnail image with a tall 9:16 live video + caption preview
     card.classList.add('creating-card--config');
+    card.dataset.videoPath = videoPath;
     thumbWrap.classList.add('creating-thumb--tall');
     thumbWrap.replaceChildren();
     const previewVideo = document.createElement('video');
@@ -422,23 +516,54 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
     previewMeta.textContent = caption.textContent;
     previewCol.append(thumbWrap, previewMeta);
 
-    const renderLiveCaptionPreview = (): void => {
-      captionOverlay.hidden = !captionsEnabled;
-      captionOverlay.dataset.position = position;
+    let wordSpans: HTMLSpanElement[] = [];
+    let renderedLang = '';
+    let activeWordIdx = 2;
+
+    const rebuildPreviewWordsIfNeeded = (): void => {
+      if (renderedLang === selectedLang && wordSpans.length > 0) return;
+      renderedLang = selectedLang;
+      const words = getPreviewWords(selectedLang);
       captionLine.replaceChildren();
-      if (!captionsEnabled) return;
-      const words = ['WAIT', 'UNTIL', 'YOU', 'SEE', 'THIS'];
-      words.forEach((word, idx) => {
+      wordSpans = words.map((word, idx) => {
         const span = document.createElement('span');
         span.textContent = idx === words.length - 1 ? word : `${word} `;
-        span.style.color = idx === 2 ? highlightColor : primaryColor;
         captionLine.appendChild(span);
+        return span;
+      });
+      activeWordIdx = Math.min(2, Math.max(0, wordSpans.length - 1));
+    };
+
+    const applyPreviewColors = (): void => {
+      captionOverlay.hidden = !captionsEnabled;
+      captionOverlay.dataset.position = position;
+      if (!captionsEnabled) return;
+      rebuildPreviewWordsIfNeeded();
+      const idx = wordSpans.length > 0 ? activeWordIdx % wordSpans.length : 0;
+      wordSpans.forEach((span, i) => {
+        span.style.color = i === idx ? highlightColor : primaryColor;
       });
     };
 
-    const persistCaptionSettings = (): void => {
+    const syncWordToPlayback = (): void => {
+      if (!captionsEnabled || wordSpans.length === 0) return;
+      const nextIdx =
+        previewVideo.paused && previewVideo.currentTime < 0.05
+          ? Math.min(2, wordSpans.length - 1)
+          : Math.floor(previewVideo.currentTime / 0.45) % wordSpans.length;
+      if (nextIdx !== activeWordIdx) {
+        activeWordIdx = nextIdx;
+        applyPreviewColors();
+      }
+    };
+
+    previewVideo.addEventListener('timeupdate', syncWordToPlayback);
+    previewVideo.addEventListener('play', syncWordToPlayback);
+    previewVideo.addEventListener('pause', syncWordToPlayback);
+
+    const buildNextSettings = (): ReturnType<typeof store.getState>['settings'] => {
       const s = store.getState().settings;
-      if (!s) return;
+      if (!s) return null;
       const next = structuredClone(s);
       const nextStyle: CaptionStyle = {
         ...next.export.caption_style,
@@ -449,8 +574,34 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
       };
       next.export.captions = captionsEnabled;
       next.export.caption_style = nextStyle;
+      next.analysis.language = normalizeLangForStore(selectedLang);
+      return next;
+    };
+
+    const persistCaptionSettingsNow = async (): Promise<void> => {
+      if (pendingSettingsTimer !== null) {
+        window.clearTimeout(pendingSettingsTimer);
+        pendingSettingsTimer = null;
+      }
+      pendingSettingsFlushFn = null;
+      const next = buildNextSettings();
+      if (!next) return;
       store.setSettings(next);
-      void client.setSettings(next).catch(() => undefined);
+      try {
+        await client.setSettings(next);
+      } catch {
+        // Ignore transient save errors during rapid edits
+      }
+    };
+
+    const schedulePersistCaptionSettings = (): void => {
+      if (pendingSettingsTimer !== null) {
+        window.clearTimeout(pendingSettingsTimer);
+      }
+      pendingSettingsFlushFn = persistCaptionSettingsNow;
+      pendingSettingsTimer = window.setTimeout(() => {
+        void persistCaptionSettingsNow();
+      }, 200);
     };
 
     const configCol = document.createElement('div');
@@ -469,6 +620,7 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
     const presetButtons: HTMLButtonElement[] = [];
 
     const posSelect = document.createElement('select');
+    const langSelect = document.createElement('select');
     const textInput = document.createElement('input');
     const hiInput = document.createElement('input');
 
@@ -483,13 +635,31 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
         const active = !captionsEnabled
           ? !p.captions
           : p.captions &&
-            p.primary.toLowerCase() === primaryColor.toLowerCase() &&
-            p.highlight.toLowerCase() === highlightColor.toLowerCase() &&
-            p.position === position;
+          p.primary.toLowerCase() === primaryColor.toLowerCase() &&
+          p.highlight.toLowerCase() === highlightColor.toLowerCase() &&
+          p.position === position;
         btn.classList.toggle('is-active', active);
         btn.setAttribute('aria-pressed', String(active));
       });
     };
+
+    configSyncMap.set(card, (nextState) => {
+      const s = nextState.settings;
+      if (!s) return;
+      captionsEnabled = s.export.captions ?? true;
+      position = s.export.caption_style.position || 'bottom';
+      primaryColor = s.export.caption_style.primary_color || '#FFFFFF';
+      highlightColor = s.export.caption_style.highlight_color || '#FFD400';
+      selectedLang = normalizeLangForSelect(s.analysis.language);
+
+      if (document.activeElement !== posSelect) posSelect.value = position;
+      if (document.activeElement !== langSelect) langSelect.value = selectedLang;
+      if (document.activeElement !== textInput) textInput.value = primaryColor;
+      if (document.activeElement !== hiInput) hiInput.value = highlightColor;
+
+      applyPreviewColors();
+      syncControlStates();
+    });
 
     CAPTION_PRESETS.forEach((preset) => {
       const chip = document.createElement('button');
@@ -507,9 +677,9 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
           textInput.value = primaryColor;
           hiInput.value = highlightColor;
         }
-        renderLiveCaptionPreview();
+        applyPreviewColors();
         syncControlStates();
-        persistCaptionSettings();
+        void persistCaptionSettingsNow();
       });
       presetButtons.push(chip);
       presetRow.appendChild(chip);
@@ -540,9 +710,9 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
     });
     posSelect.addEventListener('change', () => {
       position = posSelect.value;
-      renderLiveCaptionPreview();
+      applyPreviewColors();
       syncControlStates();
-      persistCaptionSettings();
+      void persistCaptionSettingsNow();
     });
     posField.append(posLabel, posSelect);
 
@@ -553,24 +723,19 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
     langLabel.className = 'vvc-field__label';
     langLabel.htmlFor = 'creating-cap-language';
     langLabel.textContent = 'Language';
-    const langSelect = document.createElement('select');
     langSelect.id = 'creating-cap-language';
     langSelect.className = 'vvc-select';
-    const currentLang = curSettings?.analysis.language || 'en';
     CAPTION_LANGUAGES.forEach((opt) => {
       const o = document.createElement('option');
       o.value = opt.value;
       o.textContent = opt.label;
-      o.selected = opt.value === currentLang;
+      o.selected = opt.value === selectedLang;
       langSelect.appendChild(o);
     });
     langSelect.addEventListener('change', () => {
-      const s = store.getState().settings;
-      if (!s) return;
-      const next = structuredClone(s);
-      next.analysis.language = langSelect.value;
-      store.setSettings(next);
-      void client.setSettings(next).catch(() => undefined);
+      selectedLang = langSelect.value;
+      applyPreviewColors();
+      void persistCaptionSettingsNow();
     });
     langField.append(langLabel, langSelect);
 
@@ -587,9 +752,15 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
     textInput.className = 'vvc-input caption-color-input';
     textInput.addEventListener('input', () => {
       primaryColor = textInput.value;
-      renderLiveCaptionPreview();
+      applyPreviewColors();
       syncControlStates();
-      persistCaptionSettings();
+      schedulePersistCaptionSettings();
+    });
+    textInput.addEventListener('change', () => {
+      primaryColor = textInput.value;
+      applyPreviewColors();
+      syncControlStates();
+      void persistCaptionSettingsNow();
     });
     textField.append(textLabel, textInput);
 
@@ -606,33 +777,19 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
     hiInput.className = 'vvc-input caption-color-input';
     hiInput.addEventListener('input', () => {
       highlightColor = hiInput.value;
-      renderLiveCaptionPreview();
+      applyPreviewColors();
       syncControlStates();
-      persistCaptionSettings();
+      schedulePersistCaptionSettings();
+    });
+    hiInput.addEventListener('change', () => {
+      highlightColor = hiInput.value;
+      applyPreviewColors();
+      syncControlStates();
+      void persistCaptionSettingsNow();
     });
     hiField.append(hiLabel, hiInput);
 
     controlsGrid.append(posField, langField, textField, hiField);
-
-    const runAnalysis = (force: boolean): void => {
-      if (store.getState().activeTask !== null) return;
-      store.update({
-        analysisError: null,
-        activeTask: {
-          kind: 'analyze',
-          stage: 'probe',
-          fraction: 0,
-          message: 'Starting analysis…',
-          eta_s: null,
-        },
-        statusMessage: 'Analyzing video…',
-      });
-      void client.analysisStart(videoPath, force).catch((err) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        store.update({ activeTask: null, analysisError: msg, statusMessage: 'Analysis failed' });
-        toasts?.show(`Could not start analysis: ${msg}`, 'danger');
-      });
-    };
 
     const actions = document.createElement('div');
     actions.className = 'creating-actions-row';
@@ -648,8 +805,12 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
         analyzeBtn.setDisabled(true);
         void (async () => {
           try {
+            await persistCaptionSettingsNow();
             const curState = store.getState();
-            const alreadyInMemory = curState.analysis?.video.path === videoPath && curState.clips.length > 0;
+            const targetLang = normalizeLangForStore(selectedLang);
+            const sameLangInMemory = (curState.analysis?.language_hint ?? null) === targetLang;
+            const alreadyInMemory =
+              curState.analysis?.video.path === videoPath && curState.clips.length > 0 && sameLangInMemory;
             const alreadyCached = alreadyInMemory || (await client.analysisIsCached(videoPath));
             if (store.getState().video?.path !== videoPath || store.getState().activeTask !== null) {
               return;
@@ -660,11 +821,11 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
                 message: 'We have already analyzed this video. Would you like to re-analyze it from scratch or cancel?',
                 confirmLabel: 'Re-analyze',
                 cancelLabel: 'Cancel',
-                onConfirm: () => runAnalysis(true),
+                onConfirm: () => startAnalysisTask(videoPath, true, toasts),
               });
               return;
             }
-            runAnalysis(false);
+            startAnalysisTask(videoPath, false, toasts);
           } finally {
             checkingCache = false;
             analyzeBtn.setDisabled(store.getState().activeTask !== null);
@@ -677,11 +838,14 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
       label: 'Back',
       variant: 'ghost',
       id: 'btn-analyze-choose-video',
-      onClick: () => store.setWorkspace('source'),
+      onClick: () => {
+        void persistCaptionSettingsNow();
+        store.setWorkspace('source');
+      },
     });
     actions.append(analyzeBtn.el, backBtn.el);
 
-    renderLiveCaptionPreview();
+    applyPreviewColors();
     syncControlStates();
     configCol.append(title, subtitle, presetRow, controlsGrid, actions);
     card.append(previewCol, configCol);

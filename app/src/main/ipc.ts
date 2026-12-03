@@ -31,6 +31,19 @@ function allowReturnedMedia(method: string, result: unknown): void {
   }
 }
 
+function getRpcTimeoutMs(method: string): number {
+  if (method === 'captions.retranscribe' || method === 'assets.ensure' || method === 'selftest.run') {
+    return 180_000;
+  }
+  if (method === 'preview.clip' || method === 'preview.play_external' || method === 'reframe.preview') {
+    return 120_000;
+  }
+  if (method === 'video.probe' || method === 'analysis.load_cached') {
+    return 60_000;
+  }
+  return 30_000;
+}
+
 export function registerIpcHandlers(
   getWindow: () => BrowserWindow | null,
   bridge: BridgeProcess,
@@ -41,7 +54,7 @@ export function registerIpcHandlers(
       throw new Error('Invalid RPC method name');
     }
     const safeParams = typeof params === 'object' && params !== null ? (params as Record<string, unknown>) : {};
-    const res = await bridge.call(method, safeParams);
+    const res = await bridge.call(method, safeParams, getRpcTimeoutMs(method));
     allowReturnedMedia(method, res);
     return res;
   });

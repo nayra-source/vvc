@@ -16,6 +16,8 @@ from typing import Any
 
 from bridge.frozen import configure_bundled_ffmpeg, configure_frozen_env
 
+os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
+
 for _stream in (sys.stdin, sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         try:
@@ -180,6 +182,12 @@ def main(argv: list[str] | None = None) -> int:
         ffmpeg_override=args.ffmpeg,
         ffprobe_override=args.ffprobe,
     )
+    try:
+        from bridge.task_handlers import cleanup_preview_cache_async
+
+        cleanup_preview_cache_async(ctx.dirs.cache)
+    except Exception:
+        pass
     logger.info("VVC bridge server ready on stdio")
 
     try:

@@ -46,6 +46,12 @@ jobs:
         with:
           install-pyinstaller: "true"
 
+      - name: Verify version consistency & notices
+        shell: bash
+        run: |
+          "$VENV_PY" tools/check_version.py
+          "$VENV_PY" tools/make_notices.py --check
+
       - name: Fetch ffmpeg, jsruntime, and base models for packaging
         shell: bash
         run: |
@@ -73,6 +79,7 @@ jobs:
         env:
           VVC_SIGN_MODE: never
         run: |
+          npm run typecheck
           npm run build
           npx electron-builder ${{ matrix.target_flag }} --publish never
 

@@ -426,6 +426,9 @@ def run_self_test(hw: HardwareInfo | None = None, dirs: Any = None) -> list[Self
 
     # 5. OpenCV & FaceDetectorYN (non-fatal)
     try:
+        from vvc.media.cv2_utils import suppress_opencv_warnings
+
+        suppress_opencv_warnings()
         import cv2
 
         has_yn = hasattr(cv2, "FaceDetectorYN")

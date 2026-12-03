@@ -15,8 +15,11 @@ import argparse
 import dataclasses
 import json
 import logging
+import os
 import sys
 import tkinter as tk
+
+os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
 from pathlib import Path
 from tkinter import messagebox
 

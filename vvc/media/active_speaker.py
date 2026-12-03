@@ -106,7 +106,9 @@ def _create_face_detector(models_dir: Path) -> tuple[str, Any]:
     yunet_path = ensure_yunet(models_dir=models_dir, assets=assets_dir())
     if yunet_path is not None and hasattr(cv2, "FaceDetectorYN"):
         try:
-            det = cv2.FaceDetectorYN.create(str(yunet_path), "", (320, 320), 0.55, 0.3, 50)
+            from vvc.media.cv2_utils import create_yunet_detector
+
+            det = create_yunet_detector(yunet_path, (320, 320), 0.55, 0.3, 50)
             return "yunet", det
         except Exception as exc:
             logger.debug("YuNet init failed, falling back to Haar: %s", exc)

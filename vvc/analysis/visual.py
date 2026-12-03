@@ -94,9 +94,10 @@ def analyze_visual(
     yunet_path = ensure_yunet(models_dir=models_dir, assets=assets, log=log)
     if yunet_path is not None and hasattr(cv2, "FaceDetectorYN"):
         try:
-            yunet_detector = cv2.FaceDetectorYN.create(
-                model=str(yunet_path),
-                config="",
+            from vvc.media.cv2_utils import create_yunet_detector
+
+            yunet_detector = create_yunet_detector(
+                model_path=yunet_path,
                 input_size=(320, 180),
                 score_threshold=0.7,
                 nms_threshold=0.3,

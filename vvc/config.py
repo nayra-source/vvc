@@ -254,7 +254,9 @@ def _parse_analysis_settings(data: dict[str, Any]) -> AnalysisSettings:
     device = str(data.get("device", defaults.device))
     language = data.get("language", defaults.language)
     if language is not None:
-        language = str(language)
+        language = str(language).strip()
+        if language.lower() in ("", "auto"):
+            language = None
     use_llm = bool(data.get("use_llm", defaults.use_llm))
     ollama_model = str(data.get("ollama_model", defaults.ollama_model))
     ollama_url = str(data.get("ollama_url", defaults.ollama_url))

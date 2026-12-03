@@ -5,6 +5,7 @@ import base64
 import hashlib
 import logging
 import math
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -162,7 +163,9 @@ def handle_analysis_start(ctx: BridgeContext, params: dict[str, Any]) -> dict[st
                 cancel=cancel,
                 transcriber=_FakeTranscriber(),
             )
-            return pipeline.run(video_path, force=force)
+            res, clips = pipeline.run(video_path, force=force)
+            _prewarm_clips_sync(ctx, hw, res, clips, cancel=cancel, emit=emit)
+            return res, clips
     else:
         from bridge.model_handlers import ensure_whisper_model
         from vvc.core.assets import ensure_all_required_assets
@@ -191,7 +194,9 @@ def handle_analysis_start(ctx: BridgeContext, params: dict[str, Any]) -> dict[st
                 cache=ctx.cache,
                 force=force,
             )
-            return inner_task(cancel, emit)
+            res, clips = inner_task(cancel, emit)
+            _prewarm_clips_sync(ctx, ctx.hw, res, clips, cancel=cancel, emit=emit)
+            return res, clips
 
     task_id = ctx.next_task_id()
     ctx.active_task_id = task_id
@@ -212,12 +217,18 @@ def handle_analysis_rank(ctx: BridgeContext, _params: dict[str, Any]) -> dict[st
     if ctx.analysis is None:
         raise VVCError("Run video analysis before re-ranking.")
 
-    task = make_rank_task(
+    inner_rank = make_rank_task(
         result=ctx.analysis,
         settings=ctx.settings.analysis,
         hw=hw,
         dirs=ctx.dirs,
     )
+    analysis_ref = ctx.analysis
+
+    def task(cancel: CancelToken, emit: Any) -> Any:
+        clips = inner_rank(cancel, emit)
+        _prewarm_clips_sync(ctx, hw, analysis_ref, clips, cancel=cancel, emit=emit)
+        return clips
     task_id = ctx.next_task_id()
     ctx.active_task_id = task_id
     ctx.task = BackgroundTask(kind="rank", target=task, bridge=ctx.bridge)
@@ -294,6 +305,9 @@ def handle_analysis_load_cached(ctx: BridgeContext, params: dict[str, Any]) -> d
     ctx.analysis = res
     ctx.clips = clips
     ctx.removed_clips = []
+
+    if ctx.hw is not None and clips:
+        _prewarm_clips_async(ctx, ctx.hw, res, clips)
 
     return {
         "video": serialize_video_info(res.video),
@@ -488,18 +502,469 @@ def handle_reframe_preview(ctx: BridgeContext, params: dict[str, Any]) -> dict[s
     }
 
 
-def handle_preview_clip(ctx: BridgeContext, params: dict[str, Any]) -> dict[str, Any]:
+_PREVIEW_INFLIGHT_LOCK = threading.Lock()
+_PREVIEW_INFLIGHT: dict[str, threading.Event] = {}
+
+DEFAULT_PREVIEW_CACHE_TTL_DAYS = 7.0
+DEFAULT_PREVIEW_CACHE_MAX_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB
+
+
+def _is_protected_cache_file(name: str, inflight_keys: set[str]) -> bool:
+    if name.startswith(".") or ".tmp" in name or name.endswith(".tmp"):
+        return True
+    for key in inflight_keys:
+        if key and key in name:
+            return True
+    return False
+
+
+def cleanup_preview_cache(
+    cache_dir: Path,
+    *,
+    max_age_days: float = DEFAULT_PREVIEW_CACHE_TTL_DAYS,
+    max_bytes: int = DEFAULT_PREVIEW_CACHE_MAX_BYTES,
+    inflight_keys: set[str] | None = None,
+    now: float | None = None,
+) -> dict[str, int]:
+    """Evict expired (TTL) and excess (LRU > max_bytes -> <= 80%) files in previews and camera_paths."""
+    import os
+    import time
+
+    if inflight_keys is None:
+        with _PREVIEW_INFLIGHT_LOCK:
+            active_keys = set(_PREVIEW_INFLIGHT.keys())
+    else:
+        active_keys = set(inflight_keys)
+
+    cur_time = time.time() if now is None else float(now)
+    cutoff = cur_time - max(0.0, float(max_age_days)) * 86400.0
+    target_dirs = (cache_dir / "previews", cache_dir / "camera_paths")
+
+    removed_ttl = 0
+    removed_lru = 0
+    freed_bytes = 0
+    survivors: list[tuple[float, int, Path]] = []
+
+    for d in target_dirs:
+        if not d.is_dir():
+            continue
+        try:
+            with os.scandir(d) as it:
+                for entry in it:
+                    try:
+                        if not entry.is_file(follow_symlinks=False):
+                            continue
+                        if _is_protected_cache_file(entry.name, active_keys):
+                            continue
+                        st = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+
+                    last_used = max(float(st.st_mtime), float(st.st_atime))
+                    size = int(st.st_size)
+                    p = Path(entry.path)
+                    if last_used < cutoff:
+                        try:
+                            p.unlink()
+                            removed_ttl += 1
+                            freed_bytes += size
+                        except OSError:
+                            pass
+                    else:
+                        survivors.append((last_used, size, p))
+        except OSError:
+            continue
+
+    total_bytes = sum(item[1] for item in survivors)
+    if max_bytes >= 0 and total_bytes > max_bytes:
+        target_bytes = int(max_bytes * 0.80)
+        survivors.sort(key=lambda item: item[0])
+        for _last_used, size, p in survivors:
+            if total_bytes <= target_bytes:
+                break
+            try:
+                p.unlink()
+                total_bytes -= size
+                removed_lru += 1
+                freed_bytes += size
+            except OSError:
+                continue
+
+    return {
+        "removed_ttl": removed_ttl,
+        "removed_lru": removed_lru,
+        "freed_bytes": freed_bytes,
+        "remaining_bytes": total_bytes,
+    }
+
+
+def cleanup_preview_cache_async(
+    cache_dir: Path,
+    *,
+    max_age_days: float = DEFAULT_PREVIEW_CACHE_TTL_DAYS,
+    max_bytes: int = DEFAULT_PREVIEW_CACHE_MAX_BYTES,
+) -> threading.Thread:
+    """Run cleanup_preview_cache in a non-blocking daemon thread."""
+
+    def _worker() -> None:
+        try:
+            cleanup_preview_cache(cache_dir, max_age_days=max_age_days, max_bytes=max_bytes)
+        except Exception as exc:
+            logger.debug("Preview cache cleanup error: %s", exc)
+
+    t = threading.Thread(target=_worker, name="vvc-preview-cache-cleanup", daemon=True)
+    t.start()
+    return t
+
+
+def _preview_cache_key(
+    video_path: Path,
+    start: float,
+    end: float,
+    max_height: int,
+    aspect: str,
+    fit: str,
+    speaker_focus: bool,
+    captions_on: bool,
+    cap_style: Any,
+    transcript: Any,
+) -> str:
     import json
-    import tempfile
     from dataclasses import asdict
-    from vvc.config import FIT_CROP
+
+    tr_sig = sum(len(s.words) for s in transcript.segments) if transcript is not None else 0
+    tr_lang = transcript.language if transcript is not None else ""
+    style_sig = json.dumps(asdict(cap_style), sort_keys=True)
+    key_src = (
+        f"{video_path}:{start:.3f}:{end:.3f}:{max_height}:{aspect}:{fit}:"
+        f"{speaker_focus}:{captions_on}:{style_sig}:{tr_sig}:{tr_lang}"
+    )
+    return hashlib.sha1(key_src.encode("utf-8")).hexdigest()[:16]
+
+
+def _camera_path_cache_file(
+    cache_dir: Path,
+    video_path: Path,
+    start: float,
+    end: float,
+    aspect: str,
+    fps: float,
+    speaker_focus: bool,
+    join_cuts: list[float],
+) -> Path:
+    cuts_sig = ",".join(f"{t:.3f}" for t in join_cuts)
+    key_src = f"{video_path}:{start:.3f}:{end:.3f}:{aspect}:{fps:.3f}:{speaker_focus}:{cuts_sig}"
+    key = hashlib.sha1(key_src.encode("utf-8")).hexdigest()[:16]
+    return cache_dir / "camera_paths" / f"cam_{key}.npy"
+
+
+def _get_or_build_camera_path(
+    *,
+    cache_dir: Path,
+    ffmpeg_path: Path,
+    models_dir: Path,
+    video_info: Any,
+    visual: Any,
+    audio: Any,
+    start: float,
+    end: float,
+    aspect: str,
+    fps: float,
+    speaker_focus: bool,
+    join_cuts: list[float],
+) -> Any:
+    import numpy as np
     from vvc.media.active_speaker import build_speaker_camera_path
+    from vvc.media.reframe import build_frame_camera_path
+
+    cam_file = _camera_path_cache_file(
+        cache_dir, video_info.path, start, end, aspect, fps, speaker_focus, join_cuts,
+    )
+    if cam_file.is_file():
+        try:
+            return np.load(cam_file, allow_pickle=False)
+        except Exception:
+            pass
+
+    path_arr = None
+    if speaker_focus and (models_dir / "light_asd_ava.model").is_file():
+        path_arr = build_speaker_camera_path(
+            ffmpeg_path=ffmpeg_path,
+            models_dir=models_dir,
+            video=video_info,
+            t0=start,
+            t1=end,
+            aspect=aspect,
+            fps=fps,
+            audio=audio,
+        )
+    if path_arr is None:
+        path_arr = build_frame_camera_path(
+            video_info,
+            visual,
+            start,
+            end,
+            aspect,
+            fps=fps,
+            extra_cut_times=join_cuts,
+        )
+
+    try:
+        cam_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp_cam = cam_file.with_suffix(".tmp.npy")
+        np.save(tmp_cam, path_arr, allow_pickle=False)
+        tmp_cam.replace(cam_file)
+    except Exception:
+        pass
+
+    return path_arr
+
+
+def _preview_encoder_args(hw: Any, out_w: int, out_h: int, fps: float) -> list[str]:
+    if getattr(hw, "h264_encoder", None) and hw.h264_encoder.hardware:
+        enc_name = hw.h264_encoder.name
+        if enc_name == "h264_videotoolbox":
+            return [
+                "-c:v", "h264_videotoolbox",
+                "-b:v", "1400k",
+                "-maxrate", "2100k",
+                "-allow_sw", "1",
+                "-pix_fmt", "yuv420p",
+            ]
+        from vvc.media.encoders import video_args
+
+        return video_args(hw.h264_encoder, quality=0, out_w=out_w, out_h=out_h, fps=fps)
+    return ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "30", "-pix_fmt", "yuv420p"]
+
+
+def _render_clip_preview_file(
+    *,
+    ctx: BridgeContext,
+    hw: Any,
+    video_path: Path,
+    video_info: Any,
+    transcript: Any,
+    visual: Any,
+    audio: Any,
+    start: float,
+    end: float,
+    max_height: int,
+    aspect: str,
+    fit: str,
+    speaker_focus: bool,
+    captions_on: bool,
+    cap_style: Any,
+    face_aware: bool,
+    out_path: Path,
+    key: str,
+) -> Path:
+    import tempfile
+    from vvc.config import FIT_CROP
     from vvc.media.captions import build_ass, subtitles_filter
     from vvc.media.preview import render_preview_clip
-    from vvc.media.reframe import build_frame_camera_path, final_size, preview_filter
+    from vvc.media.reframe import final_size, preview_filter
     from vvc.media.reframe_render import render_reframed
     from vvc.media.trim_silence import find_speech_segments
 
+    if out_path.is_file() and out_path.stat().st_size > 0:
+        return out_path
+
+    # Coordinate concurrent renders of the exact same preview key
+    wait_ev: threading.Event | None = None
+    own_ev: threading.Event | None = None
+    with _PREVIEW_INFLIGHT_LOCK:
+        existing = _PREVIEW_INFLIGHT.get(key)
+        if existing is not None:
+            wait_ev = existing
+        else:
+            own_ev = threading.Event()
+            _PREVIEW_INFLIGHT[key] = own_ev
+
+    if wait_ev is not None:
+        wait_ev.wait(timeout=120.0)
+        if out_path.is_file() and out_path.stat().st_size > 0:
+            return out_path
+
+    try:
+        if out_path.is_file() and out_path.stat().st_size > 0:
+            return out_path
+
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_out = out_path.with_name(f".{out_path.stem}.{threading.get_ident()}.tmp.mp4")
+
+        if video_info is None:
+            render_preview_clip(hw.ffmpeg_path, video_path, start, end, tmp_out, max_height=max_height)
+            tmp_out.replace(out_path)
+            return out_path
+
+        segs = find_speech_segments(transcript, start, end)
+        join_cuts = [s for s, _ in segs[1:]]
+        use_subpixel_pipe = aspect != "Original" and fit == FIT_CROP
+
+        if use_subpixel_pipe:
+            fps = video_info.fps if video_info.fps > 0 else 30.0
+            out_w, out_h = final_size(aspect, fit, video_info.width, video_info.height, max_height)
+            path_arr = _get_or_build_camera_path(
+                cache_dir=ctx.dirs.cache,
+                ffmpeg_path=hw.ffmpeg_path,
+                models_dir=ctx.dirs.models,
+                video_info=video_info,
+                visual=visual,
+                audio=audio,
+                start=start,
+                end=end,
+                aspect=aspect,
+                fps=fps,
+                speaker_focus=speaker_focus,
+                join_cuts=join_cuts,
+            )
+            with tempfile.TemporaryDirectory(prefix="vvc_prev_") as tmpdir:
+                tmp_dir = Path(tmpdir)
+                vf_extra: list[str] = []
+                pipe_cwd: Path | None = None
+                if captions_on and hw.has_subtitles_filter and transcript is not None and not transcript.is_empty:
+                    ass_path = tmp_dir / "captions.ass"
+                    if build_ass(transcript, start, end, out_w, out_h, cap_style, ass_path) is not None:
+                        pipe_cwd = tmp_dir
+                        vf_extra.append(subtitles_filter(ass_path.name))
+                enc_args = _preview_encoder_args(hw, out_w, out_h, fps)
+                try:
+                    render_reframed(
+                        ffmpeg_path=hw.ffmpeg_path,
+                        src=video_path,
+                        t0=start,
+                        t1=end,
+                        path=path_arr,
+                        fps=fps,
+                        src_w=video_info.width,
+                        src_h=video_info.height,
+                        out_w=out_w,
+                        out_h=out_h,
+                        enc_input_args=[],
+                        enc_args=enc_args,
+                        audio_args=["-c:a", "aac", "-b:a", "64k"],
+                        dst=tmp_out,
+                        vf_extra=vf_extra,
+                        faststart=True,
+                        cwd=pipe_cwd,
+                    )
+                except Exception:
+                    if enc_args[1] != "libx264":
+                        render_reframed(
+                            ffmpeg_path=hw.ffmpeg_path,
+                            src=video_path,
+                            t0=start,
+                            t1=end,
+                            path=path_arr,
+                            fps=fps,
+                            src_w=video_info.width,
+                            src_h=video_info.height,
+                            out_w=out_w,
+                            out_h=out_h,
+                            enc_input_args=[],
+                            enc_args=["-c:v", "libx264", "-preset", "ultrafast", "-crf", "30", "-pix_fmt", "yuv420p"],
+                            audio_args=["-c:a", "aac", "-b:a", "64k"],
+                            dst=tmp_out,
+                            vf_extra=vf_extra,
+                            faststart=True,
+                            cwd=pipe_cwd,
+                        )
+                    else:
+                        raise
+        else:
+            vf_str, _, _ = preview_filter(
+                aspect=aspect,
+                fit=fit,
+                info=video_info,
+                visual=visual,
+                t0=start,
+                t1=end,
+                face_aware=face_aware,
+            )
+            render_preview_clip(hw.ffmpeg_path, video_path, start, end, tmp_out, max_height=max_height, vf_prefix=vf_str)
+
+        tmp_out.replace(out_path)
+        return out_path
+    finally:
+        if own_ev is not None:
+            with _PREVIEW_INFLIGHT_LOCK:
+                _PREVIEW_INFLIGHT.pop(key, None)
+            own_ev.set()
+
+
+def _prewarm_clips_sync(
+    ctx: BridgeContext,
+    hw: Any,
+    analysis: Any,
+    clips: list[ScoredClip],
+    cancel: CancelToken | None = None,
+    emit: Any = None,
+) -> None:
+    if not clips or analysis is None:
+        return
+    exp = ctx.settings.export
+    total = len(clips)
+    for idx, clip in enumerate(clips, start=1):
+        if cancel is not None and cancel.is_set():
+            return
+        if emit is not None:
+            try:
+                frac = 0.90 + 0.09 * (idx - 1) / max(1, total)
+                emit.progress("rank", frac, f"Preparing clip previews ({idx}/{total})…")
+            except Exception:
+                pass
+        key = _preview_cache_key(
+            analysis.video.path,
+            clip.start,
+            clip.end,
+            480,
+            exp.aspect,
+            exp.fit,
+            exp.speaker_focus,
+            exp.captions,
+            exp.caption_style,
+            analysis.transcript,
+        )
+        out_path = ctx.dirs.cache / "previews" / f"prev_{key}.mp4"
+        if out_path.is_file() and out_path.stat().st_size > 0:
+            continue
+        try:
+            _render_clip_preview_file(
+                ctx=ctx,
+                hw=hw,
+                video_path=analysis.video.path,
+                video_info=analysis.video,
+                transcript=analysis.transcript,
+                visual=analysis.visual,
+                audio=analysis.audio,
+                start=clip.start,
+                end=clip.end,
+                max_height=480,
+                aspect=exp.aspect,
+                fit=exp.fit,
+                speaker_focus=exp.speaker_focus,
+                captions_on=exp.captions,
+                cap_style=exp.caption_style,
+                face_aware=exp.face_aware,
+                out_path=out_path,
+                key=key,
+            )
+        except Exception as exc:
+            logger.debug("Preview prewarm failed for clip %s: %s", clip.id, exc)
+    cleanup_preview_cache_async(ctx.dirs.cache)
+
+
+def _prewarm_clips_async(ctx: BridgeContext, hw: Any, analysis: Any, clips: list[ScoredClip]) -> None:
+    t = threading.Thread(
+        target=_prewarm_clips_sync,
+        args=(ctx, hw, analysis, list(clips)),
+        name="vvc-preview-prewarm",
+        daemon=True,
+    )
+    t.start()
+
+
+def handle_preview_clip(ctx: BridgeContext, params: dict[str, Any]) -> dict[str, Any]:
     hw = _require_hw(ctx)
     raw_path = params.get("path")
     video_path = Path(raw_path).resolve() if isinstance(raw_path, str) else (ctx.video.path if ctx.video else None)
@@ -522,91 +987,35 @@ def handle_preview_clip(ctx: BridgeContext, params: dict[str, Any]) -> dict[str,
     audio = ctx.analysis.audio if ctx.analysis is not None else None
     video_info = ctx.video if (ctx.video is not None and ctx.video.path.resolve() == video_path) else None
 
-    tr_sig = sum(len(s.words) for s in transcript.segments) if transcript is not None else 0
-    tr_lang = transcript.language if transcript is not None else ""
-    style_sig = json.dumps(asdict(cap_style), sort_keys=True)
-    key_src = f"{video_path}:{start:.3f}:{end:.3f}:{max_height}:{aspect}:{fit}:{speaker_focus}:{captions_on}:{style_sig}:{tr_sig}:{tr_lang}"
-    key = hashlib.sha1(key_src.encode("utf-8")).hexdigest()[:16]
+    key = _preview_cache_key(
+        video_path, start, end, max_height, aspect, fit, speaker_focus, captions_on, cap_style, transcript,
+    )
     out_path = ctx.dirs.cache / "previews" / f"prev_{key}.mp4"
 
     if out_path.is_file() and out_path.stat().st_size > 0:
         return {"path": str(out_path)}
 
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    if video_info is None:
-        render_preview_clip(hw.ffmpeg_path, video_path, start, end, out_path, max_height=max_height)
-        return {"path": str(out_path)}
-
-    segs = find_speech_segments(transcript, start, end)
-    join_cuts = [s for s, _ in segs[1:]]
-    use_subpixel_pipe = aspect != "Original" and fit == FIT_CROP
-
-    if use_subpixel_pipe:
-        fps = video_info.fps if video_info.fps > 0 else 30.0
-        out_w, out_h = final_size(aspect, fit, video_info.width, video_info.height, max_height)
-        path_arr = None
-        if speaker_focus and (ctx.dirs.models / "light_asd_ava.model").is_file():
-            path_arr = build_speaker_camera_path(
-                ffmpeg_path=hw.ffmpeg_path,
-                models_dir=ctx.dirs.models,
-                video=video_info,
-                t0=start,
-                t1=end,
-                aspect=aspect,
-                fps=fps,
-                audio=audio,
-            )
-        if path_arr is None:
-            path_arr = build_frame_camera_path(
-                video_info,
-                visual,
-                start,
-                end,
-                aspect,
-                fps=fps,
-                extra_cut_times=join_cuts,
-            )
-        with tempfile.TemporaryDirectory(prefix="vvc_prev_") as tmpdir:
-            tmp_dir = Path(tmpdir)
-            vf_extra: list[str] = []
-            pipe_cwd: Path | None = None
-            if captions_on and hw.has_subtitles_filter and transcript is not None and not transcript.is_empty:
-                ass_path = tmp_dir / "captions.ass"
-                if build_ass(transcript, start, end, out_w, out_h, cap_style, ass_path) is not None:
-                    pipe_cwd = tmp_dir
-                    vf_extra.append(subtitles_filter(ass_path.name))
-            render_reframed(
-                ffmpeg_path=hw.ffmpeg_path,
-                src=video_path,
-                t0=start,
-                t1=end,
-                path=path_arr,
-                fps=fps,
-                src_w=video_info.width,
-                src_h=video_info.height,
-                out_w=out_w,
-                out_h=out_h,
-                enc_input_args=[],
-                enc_args=["-c:v", "libx264", "-preset", "ultrafast", "-crf", "30", "-pix_fmt", "yuv420p"],
-                audio_args=["-c:a", "aac", "-b:a", "64k"],
-                dst=out_path,
-                vf_extra=vf_extra,
-                faststart=True,
-                cwd=pipe_cwd,
-            )
-    else:
-        vf_str, _, _ = preview_filter(
-            aspect=aspect,
-            fit=fit,
-            info=video_info,
-            visual=visual,
-            t0=start,
-            t1=end,
-            face_aware=exp.face_aware,
-        )
-        render_preview_clip(hw.ffmpeg_path, video_path, start, end, out_path, max_height=max_height, vf_prefix=vf_str)
-
-    return {"path": str(out_path)}
+    rendered = _render_clip_preview_file(
+        ctx=ctx,
+        hw=hw,
+        video_path=video_path,
+        video_info=video_info,
+        transcript=transcript,
+        visual=visual,
+        audio=audio,
+        start=start,
+        end=end,
+        max_height=max_height,
+        aspect=aspect,
+        fit=fit,
+        speaker_focus=speaker_focus,
+        captions_on=captions_on,
+        cap_style=cap_style,
+        face_aware=exp.face_aware,
+        out_path=out_path,
+        key=key,
+    )
+    return {"path": str(rendered)}
 
 
 def handle_preview_play_external(ctx: BridgeContext, params: dict[str, Any]) -> dict[str, Any]:

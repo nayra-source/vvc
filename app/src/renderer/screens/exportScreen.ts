@@ -25,12 +25,54 @@ const CAPTION_LANGUAGES: ReadonlyArray<{ value: string; label: string }> = [
 const clipThumbCache = new Map<string, string>();
 const clipPreviewCache = new Map<string, string>();
 let activeCardVideo: { video: HTMLVideoElement; syncUi: () => void } | null = null;
+const clipPlayButtons = new Set<{ btn: HTMLButtonElement; getVideo: () => HTMLVideoElement | null }>();
+
+function syncOtherPlayButtons(playingVideo: HTMLVideoElement | null): void {
+  for (const entry of clipPlayButtons) {
+    if (!entry.btn.isConnected) {
+      clipPlayButtons.delete(entry);
+      continue;
+    }
+    const ownVideo = entry.getVideo();
+    entry.btn.disabled = playingVideo !== null && ownVideo !== playingVideo;
+  }
+}
+
+const SPEAKER_ON_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>`;
+const SPEAKER_MUTED_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="22" y1="9" x2="16" y2="15"></line><line x1="16" y1="9" x2="22" y2="15"></line></svg>`;
+const CLOSE_PREVIEW_SVG = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`;
+
+function setMuteButtonIcon(btn: HTMLButtonElement, muted: boolean): void {
+  btn.innerHTML = muted ? SPEAKER_MUTED_SVG : SPEAKER_ON_SVG;
+}
+
+let activePreviewBackdrop: HTMLDivElement | null = null;
+let activePreviewModal: HTMLDivElement | null = null;
+let activePreviewCloseFn: (() => void) | null = null;
+let previewDismissBound = false;
+
+function ensurePreviewDismissHandlers(): void {
+  if (previewDismissBound) return;
+  previewDismissBound = true;
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && activePreviewCloseFn) {
+      activePreviewCloseFn();
+    }
+  });
+}
 
 function pauseActiveCardVideo(except?: HTMLVideoElement): void {
   if (activeCardVideo && activeCardVideo.video !== except) {
     activeCardVideo.video.pause();
     activeCardVideo.syncUi();
     activeCardVideo = null;
+    activePreviewCloseFn = null;
+    if (activePreviewBackdrop) {
+      activePreviewBackdrop.hidden = true;
+    }
+    if (activePreviewModal) {
+      activePreviewModal.hidden = true;
+    }
   }
 }
 
@@ -114,7 +156,8 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
   langSelect.id = 'export-caption-language';
   langSelect.className = 'vvc-select export-lang-select';
   langSelect.setAttribute('aria-label', 'Caption language');
-  const currentLang = state.settings?.analysis.language || 'en';
+  const rawLang = state.settings?.analysis.language;
+  const currentLang = rawLang === null ? 'auto' : (rawLang || 'en');
   langSelect.disabled = isExporting;
   CAPTION_LANGUAGES.forEach((opt) => {
     const o = document.createElement('option');
@@ -129,11 +172,12 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
     const s = store.getState().settings;
     if (!s) return;
     const next = structuredClone(s);
-    next.analysis.language = chosen === 'auto' ? 'auto' : chosen;
+    const normalizedLang = chosen === 'auto' ? null : chosen;
+    next.analysis.language = normalizedLang;
     langSelect.disabled = true;
     store.setSettings(next);
     void client.setSettings(next).catch(() => undefined);
-    void client.captionsRetranscribe(chosen === 'auto' ? null : chosen).then(() => {
+    void client.captionsRetranscribe(normalizedLang).then(() => {
       toasts.show(`Captions updated (${chosenLabel})`, 'ok');
       renderExportScreen(container, store.getState(), toasts);
     }).catch((err) => {
@@ -235,6 +279,21 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
 
   const grid = document.createElement('div');
   grid.className = 'clip-grid';
+  clipPlayButtons.clear();
+
+  ensurePreviewDismissHandlers();
+  if (!activePreviewBackdrop || !activePreviewBackdrop.isConnected) {
+    activePreviewBackdrop = document.createElement('div');
+    activePreviewBackdrop.className = 'clip-preview-backdrop';
+    activePreviewBackdrop.hidden = true;
+    document.body.appendChild(activePreviewBackdrop);
+  }
+  if (!activePreviewModal || !activePreviewModal.isConnected) {
+    activePreviewModal = document.createElement('div');
+    activePreviewModal.className = 'clip-preview-modal';
+    activePreviewModal.hidden = true;
+    document.body.appendChild(activePreviewModal);
+  }
 
   const previewSettingsSig = JSON.stringify({
     aspect: state.settings?.export.aspect ?? '9:16 Vertical',
@@ -299,6 +358,19 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
     playBtn.dataset.testid = 'clip-play-btn';
     playBtn.setAttribute('aria-label', `Play clip ${clip.rank}`);
     playBtn.textContent = '▶';
+    clipPlayButtons.add({ btn: playBtn, getVideo: () => videoEl });
+
+    const closePreviewBtn = document.createElement('button');
+    closePreviewBtn.type = 'button';
+    closePreviewBtn.className = 'clip-card__close-btn';
+    closePreviewBtn.setAttribute('aria-label', `Close clip ${clip.rank} preview`);
+    closePreviewBtn.innerHTML = CLOSE_PREVIEW_SVG;
+    closePreviewBtn.hidden = true;
+
+    const loaderEl = document.createElement('span');
+    loaderEl.className = 'clip-card__loader';
+    loaderEl.setAttribute('aria-hidden', 'true');
+    loaderEl.hidden = true;
 
     const controlsBar = document.createElement('div');
     controlsBar.className = 'clip-card__controls';
@@ -318,34 +390,95 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
     muteBtn.className = 'clip-card__mute-btn';
     muteBtn.dataset.testid = 'clip-mute-btn';
     muteBtn.setAttribute('aria-label', `Mute clip ${clip.rank}`);
-    muteBtn.textContent = '🔊';
+    setMuteButtonIcon(muteBtn, false);
 
     controlsBar.append(scrubber, muteBtn);
 
+    const restoreThumbToCard = (): void => {
+      if (thumbWrap.parentElement !== card) {
+        card.prepend(thumbWrap);
+      }
+      thumbWrap.classList.remove('is-preview-open', 'is-playing');
+      card.classList.remove('is-preview-card');
+      closePreviewBtn.hidden = true;
+      if (activePreviewBackdrop) {
+        activePreviewBackdrop.hidden = true;
+      }
+      if (activePreviewModal) {
+        activePreviewModal.hidden = true;
+      }
+    };
+
+    const closePreview = (): void => {
+      if (videoEl && !videoEl.paused) {
+        videoEl.pause();
+      }
+      restoreThumbToCard();
+      if (activeCardVideo?.video === videoEl) {
+        activeCardVideo = null;
+      }
+      if (activePreviewCloseFn === closePreview) {
+        activePreviewCloseFn = null;
+      }
+      syncOtherPlayButtons(null);
+      if (videoEl) {
+        syncPlayerUi();
+      }
+    };
+
+    closePreviewBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closePreview();
+    });
+
     const syncPlayerUi = (): void => {
+      loaderEl.hidden = !isLoadingPreview;
+      thumbWrap.classList.toggle('is-loading', isLoadingPreview);
       if (!videoEl) {
-        playBtn.textContent = isLoadingPreview ? '…' : '▶';
+        playBtn.hidden = isLoadingPreview;
+        playBtn.textContent = '▶';
         playBtn.dataset.state = isLoadingPreview ? 'loading' : 'idle';
-        thumbWrap.classList.remove('is-playing');
+        thumbWrap.classList.remove('is-playing', 'is-preview-open');
+        closePreviewBtn.hidden = true;
         return;
       }
+      playBtn.hidden = false;
       if (videoEl.ended) {
         playBtn.textContent = '↻';
         playBtn.dataset.state = 'ended';
         playBtn.setAttribute('aria-label', `Replay clip ${clip.rank}`);
         thumbWrap.classList.remove('is-playing');
+        if (activeCardVideo?.video === videoEl) {
+          activeCardVideo = null;
+        }
+        syncOtherPlayButtons(null);
       } else if (videoEl.paused) {
         playBtn.textContent = '▶';
         playBtn.dataset.state = 'paused';
         playBtn.setAttribute('aria-label', `Play clip ${clip.rank}`);
         thumbWrap.classList.remove('is-playing');
+        if (activeCardVideo?.video === videoEl) {
+          activeCardVideo = null;
+        }
+        syncOtherPlayButtons(null);
       } else {
         playBtn.textContent = '⏸';
         playBtn.dataset.state = 'playing';
         playBtn.setAttribute('aria-label', `Pause clip ${clip.rank}`);
-        thumbWrap.classList.add('is-playing');
+        thumbWrap.classList.add('is-playing', 'is-preview-open');
+        card.classList.add('is-preview-card');
+        if (activePreviewModal && thumbWrap.parentElement !== activePreviewModal) {
+          activePreviewModal.replaceChildren(thumbWrap);
+          activePreviewModal.hidden = false;
+        }
+        closePreviewBtn.hidden = false;
+        if (activePreviewBackdrop) {
+          activePreviewBackdrop.hidden = false;
+        }
+        syncOtherPlayButtons(videoEl);
       }
-      muteBtn.textContent = videoEl.muted ? '🔇' : '🔊';
+      setMuteButtonIcon(muteBtn, videoEl.muted);
       muteBtn.setAttribute('aria-label', videoEl.muted ? `Unmute clip ${clip.rank}` : `Mute clip ${clip.rank}`);
     };
 
@@ -369,7 +502,14 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
       });
       v.addEventListener('play', () => {
         pauseActiveCardVideo(v);
-        activeCardVideo = { video: v, syncUi: syncPlayerUi };
+        activeCardVideo = {
+          video: v,
+          syncUi: () => {
+            restoreThumbToCard();
+            syncPlayerUi();
+          },
+        };
+        activePreviewCloseFn = closePreview;
         thumbOverlay.hidden = true;
         controlsBar.hidden = false;
         syncPlayerUi();
@@ -448,7 +588,7 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
       }
     });
 
-    thumbWrap.append(playBtn, controlsBar);
+    thumbWrap.append(playBtn, loaderEl, closePreviewBtn, controlsBar);
 
     // Right column: duration, badge, checkbox, Trim
     const meta = document.createElement('div');
