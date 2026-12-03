@@ -35,7 +35,6 @@ COPYLEFT & LEGAL REVIEW NOTICE
    - Production npm dependencies: none (all UI code bundled at build time)
 
 5. Python Runtime Dependencies (from requirements.txt):
-   - customtkinter>=5.2.2,<6
    - faster-whisper>=1.0.3,<2
    - mlx-whisper>=0.4.0; sys_platform == "darwin" and platform_machine == "arm64"
    - numpy>=1.24,<2.6
@@ -44,6 +43,7 @@ COPYLEFT & LEGAL REVIEW NOTICE
    - platformdirs>=3.10,<5
    - requests>=2.31,<3
    - scipy>=1.10,<2
+   - torch>=2.0
    - vaderSentiment>=3.3.2,<4
    - yt-dlp[default]>=2026.11.23
    - Note: yt-dlp[default] includes mutagen (GPL-2.0-or-later) [COPYLEFT]
