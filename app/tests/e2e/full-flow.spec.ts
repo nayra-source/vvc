@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { makeCleanEnv, waitForBridgeReady } from './env';
 
-test('Full E2E flow: Add video -> Creating -> Export (Select, Trim, Delete/Undo, Captions, Download)', async () => {
+test('Full E2E flow: Add video -> Creating -> Export (Inline preview, Trim, Captions, Delete/Undo, Shortcuts, Export)', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vvc-e2e-flow-'));
   const sampleVideo = path.join(tmpDir, 'sample.mp4');
   const exportDir = path.join(tmpDir, 'Viral Clips');
@@ -31,66 +31,138 @@ test('Full E2E flow: Add video -> Creating -> Export (Select, Trim, Delete/Undo,
     // Wait for 3.75s splash to finish fading
     await expect(page.locator('#vvc-splash')).toBeHidden({ timeout: 8_000 });
 
-    // 1. Add video: point Electron's Videos path to tmpDir and pick sampleVideo
+    // 1. Add video: point Electron's Videos path to tmpDir and pick sampleVideo via Cmd/Ctrl+O
     await electronApp.evaluate(({ app, dialog }, { vp, td }) => {
       app.setPath('videos', td);
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [vp] });
     }, { vp: sampleVideo, td: tmpDir });
 
-    const createBtn = page.locator('#btn-create-clips');
-    await page.locator('.drop-zone').click();
+    const modKey = process.platform === 'darwin' ? 'Meta' : 'Control';
+    await page.keyboard.press(`${modKey}+o`);
 
     await expect(page.locator('.drop-zone__selected')).toBeVisible({ timeout: 10_000 });
+    const createBtn = page.locator('#btn-create-clips');
     await expect(createBtn).toBeEnabled();
 
-    // 2. Creating screen: click Create my clips and verify progress -> auto-advance to Export
+    // 2. Creating screen: caption-config step -> click Start (#btn-analyze-start) -> progress -> auto-advance to Export
     await createBtn.click();
     await expect(page.locator('.creating-card')).toBeVisible({ timeout: 10_000 });
-    await expect(page.locator('.progress-ring__text')).toBeVisible();
+    const startAnalyzeBtn = page.locator('#btn-analyze-start');
+    if (await startAnalyzeBtn.isVisible()) {
+      await startAnalyzeBtn.click();
+    }
+    await expect(page.locator('.progress-ring__text')).toBeVisible({ timeout: 10_000 });
 
     // Wait for auto-advance to Export screen
     await expect(page.locator('.export-heading')).toBeVisible({ timeout: 45_000 });
-    await expect(page.locator('.export-preview-box .phone-frame')).toBeVisible();
 
     const clipCards = page.locator('.clip-card');
     const initialCount = await clipCards.count();
     expect(initialCount).toBeGreaterThan(0);
 
-    // 3. Test checkbox toggle updates Download N clips button
-    const downloadBtn = page.locator('#btn-export-download');
-    await expect(downloadBtn).toContainText(`Download ${initialCount}`);
-    await clipCards.first().locator('.vvc-checkbox').click();
-    await expect(downloadBtn).toContainText(`Download ${initialCount - 1}`);
-    await clipCards.first().locator('.vvc-checkbox').click();
-    await expect(downloadBtn).toContainText(`Download ${initialCount}`);
+    // Inline player is present on every card
+    const firstPlayer = clipCards.first().locator('[data-testid="clip-player"]');
+    await expect(firstPlayer).toBeVisible();
 
-    // 4. Test Trim modal
+    // 3. Test inline clip preview play/pause & one-at-a-time
+    const firstPlayBtn = clipCards.first().locator('[data-testid="clip-play-btn"]');
+    await firstPlayBtn.click();
+    await expect(clipCards.first().locator('video.clip-card__video')).toBeVisible({ timeout: 25_000 });
+    if (initialCount > 1) {
+      const secondPlayBtn = clipCards.nth(1).locator('[data-testid="clip-play-btn"]');
+      await secondPlayBtn.click();
+      await expect(clipCards.nth(1).locator('video.clip-card__video')).toBeVisible({ timeout: 25_000 });
+      const firstPaused = await clipCards.first().locator('video.clip-card__video').evaluate((v: HTMLVideoElement) => v.paused);
+      expect(firstPaused).toBe(true);
+    }
+
+    // 4. Test navigation shortcuts (Cmd/Ctrl+1 -> Add video, Cmd/Ctrl+3 -> Export)
+    await page.keyboard.press(`${modKey}+1`);
+    await expect(page.locator('.drop-zone')).toBeVisible({ timeout: 5_000 });
+    await page.keyboard.press(`${modKey}+3`);
+    await expect(page.locator('.export-heading')).toBeVisible({ timeout: 5_000 });
+
+    // 5. Test checkbox toggle updates Export N clips button
+    const downloadBtn = page.locator('#btn-export-download');
+    await expect(downloadBtn).toContainText(`Export ${initialCount}`);
+    await clipCards.first().locator('.vvc-checkbox').click();
+    await expect(downloadBtn).toContainText(`Export ${initialCount - 1}`);
+    await clipCards.first().locator('.vvc-checkbox').click();
+    await expect(downloadBtn).toContainText(`Export ${initialCount}`);
+
+    // 6. Test Trim modal
     await clipCards.first().locator('.clip-card__trim').click();
     await expect(page.locator('.vvc-modal')).toBeVisible();
     await page.locator('.vvc-modal__close').click();
     await expect(page.locator('.vvc-modal')).toBeHidden();
 
-    // 5. Test Customize captions modal
-    await page.getByRole('button', { name: 'Customize captions' }).click();
+    // 7. Test Customize captions modal
+    await page.locator('[data-testid="customize-captions-btn"]').click();
     await expect(page.locator('.caption-preview-box')).toBeVisible();
     await page.getByRole('button', { name: 'Save' }).click();
     await expect(page.locator('.vvc-modal')).toBeHidden();
 
-    // 6. Test Delete + Undo
+    // 8. Test Delete + Undo
     await clipCards.first().locator('.clip-card__delete').click();
+    await expect(page.locator('.vvc-modal')).toBeVisible();
+    await page.locator('.vvc-modal').getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(clipCards).toHaveCount(initialCount - 1);
     await page.locator('.vvc-toast__action', { hasText: 'Undo' }).click();
     await expect(clipCards).toHaveCount(initialCount);
 
-    // 7. Export clips and verify completion + output file on disk
+    // 9. Export clips and verify completion + output file on disk + NO debug file
+    fs.mkdirSync(exportDir, { recursive: true });
+    await electronApp.evaluate(({ dialog }, dir) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+    }, exportDir);
     await downloadBtn.click();
     await expect(page.locator('.export-status')).toBeVisible({ timeout: 60_000 });
-    await expect(page.locator('.export-status')).toContainText('Saved to your Viral Clips folder');
+    await expect(page.locator('.export-status')).toContainText('Saved to "Viral Clips"');
 
-    const exportedFiles = fs.readdirSync(exportDir).filter((f) => f.endsWith('.mov') || f.endsWith('.mp4'));
+    const allFiles = fs.readdirSync(exportDir);
+    const exportedFiles = allFiles.filter((f) => f.endsWith('.mov') || f.endsWith('.mp4'));
     expect(exportedFiles.length).toBeGreaterThan(0);
+    expect(allFiles.some((f) => f.includes('_debug'))).toBe(false);
   } finally {
     await electronApp.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('First-run provisioning UI shows friendly offline message and Retry button', async () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'vvc-e2e-offline-'));
+  const appDir = path.resolve(__dirname, '..', '..');
+  const electronApp = await electron.launch({
+    args: [path.join(appDir, 'dist', 'main', 'main.js')],
+    cwd: appDir,
+    env: makeCleanEnv({
+      HOME: tmpHome,
+      USERPROFILE: tmpHome,
+      APPDATA: path.join(tmpHome, 'AppData', 'Roaming'),
+      LOCALAPPDATA: path.join(tmpHome, 'AppData', 'Local'),
+      XDG_CONFIG_HOME: path.join(tmpHome, '.config'),
+      XDG_CACHE_HOME: path.join(tmpHome, '.cache'),
+      XDG_DATA_HOME: path.join(tmpHome, '.local', 'share'),
+      VVC_NO_SYSTEM_TOOLS: '1',
+      HTTP_PROXY: 'http://127.0.0.1:9',
+      HTTPS_PROXY: 'http://127.0.0.1:9',
+    }),
+  });
+
+  try {
+    const page = await electronApp.firstWindow();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await waitForBridgeReady(page);
+    await expect(page.locator('#vvc-splash')).toBeHidden({ timeout: 8_000 });
+
+    const banner = page.locator('[data-testid="asset-provisioning-banner"]');
+    await expect(banner).toBeVisible({ timeout: 20_000 });
+    const retryBtn = page.locator('[data-testid="asset-retry-btn"]');
+    await expect(retryBtn).toBeVisible({ timeout: 30_000 });
+    await retryBtn.click();
+    await expect(banner).toBeVisible();
+  } finally {
+    await electronApp.close();
+    fs.rmSync(tmpHome, { recursive: true, force: true });
   }
 });
