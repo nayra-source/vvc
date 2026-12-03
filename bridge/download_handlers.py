@@ -278,8 +278,6 @@ def handle_download_start(ctx: BridgeContext, params: dict[str, Any]) -> dict[st
 
     if ctx.busy():
         raise RpcError(-32003, "Another background task is already running.")
-    if ctx.hw is None:
-        raise VVCError("FFmpeg/FFprobe tools are not initialized.")
 
     folder_raw = str(params.get("folder") or params.get("out_dir") or "").strip()
     if not folder_raw:
@@ -313,8 +311,18 @@ def handle_download_start(ctx: BridgeContext, params: dict[str, Any]) -> dict[st
 
     def task(cancel: CancelToken, emit: Emitter) -> dict[str, Any]:
         try:
+            from vvc.core.assets import ensure_deno_runtime, ensure_ffmpeg_tools
+            from vvc.hardware import detect_hardware
+
+            eff_hw = hw
+            if eff_hw is None:
+                ensure_ffmpeg_tools(ctx.dirs.bin, cancel=cancel)
+                eff_hw = detect_hardware(settings=ctx.settings, force_cpu=ctx.settings.force_cpu)
+                ctx.hw = eff_hw
+            ensure_deno_runtime(ctx.dirs.bin, cancel=cancel)
+
             def _run() -> DownloadResult:
-                return download_video(req, hw, emit, cancel, ctx.dirs.temp)
+                return download_video(req, eff_hw, emit, cancel, ctx.dirs.temp)
 
             if conflict_policy == "replace" and cached is not None:
                 stem = sanitize_title(file_stem or cached.title, fallback=cached.video_id or "video")

@@ -101,6 +101,36 @@ def handle_video_probe(ctx: BridgeContext, params: dict[str, Any]) -> dict[str, 
     return serialize_video_info(info)
 
 
+def handle_assets_ensure(ctx: BridgeContext, params: dict[str, Any]) -> dict[str, Any]:
+    from bridge.handlers import RpcError
+    from vvc.core.assets import ensure_all_required_assets
+
+    if ctx.busy():
+        raise RpcError(-32003, "Another background task is already running.")
+
+    whisper_model = str(params.get("whisper_model") or ctx.settings.analysis.whisper_model or "base").strip()
+    include_deno = bool(params.get("include_deno", False))
+
+    def task(cancel: CancelToken, emit: Any) -> dict[str, Any]:
+        from vvc.hardware import detect_hardware
+
+        res = ensure_all_required_assets(
+            ctx.dirs,
+            whisper_model=whisper_model,
+            include_deno=include_deno,
+            emit=emit,
+            cancel=cancel,
+        )
+        ctx.hw = detect_hardware(settings=ctx.settings, force_cpu=ctx.settings.force_cpu)
+        return res
+
+    task_id = ctx.next_task_id()
+    ctx.active_task_id = task_id
+    ctx.task = BackgroundTask(kind="assets", target=task, bridge=ctx.bridge)
+    ctx.task.start()
+    return {"task_id": task_id}
+
+
 def handle_analysis_start(ctx: BridgeContext, params: dict[str, Any]) -> dict[str, Any]:
     import os
     from bridge.handlers import RpcError
@@ -108,7 +138,9 @@ def handle_analysis_start(ctx: BridgeContext, params: dict[str, Any]) -> dict[st
     if ctx.busy():
         raise RpcError(-32003, "Another background task is already running.")
 
-    hw = _require_hw(ctx)
+    import shutil
+    shutil.rmtree(ctx.dirs.cache / "previews", ignore_errors=True)
+
     raw_path = params.get("path")
     video_path = Path(raw_path).resolve() if isinstance(raw_path, str) and raw_path.strip() else (ctx.video.path if ctx.video else None)
     if video_path is None:
@@ -118,6 +150,8 @@ def handle_analysis_start(ctx: BridgeContext, params: dict[str, Any]) -> dict[st
     use_fake = os.environ.get("VVC_FAKE_TRANSCRIBER") == "1"
 
     if use_fake:
+        hw = _require_hw(ctx)
+
         def task(cancel: CancelToken, emit: Any) -> Any:
             pipeline = AnalysisPipeline(
                 hw=hw,
@@ -131,22 +165,31 @@ def handle_analysis_start(ctx: BridgeContext, params: dict[str, Any]) -> dict[st
             return pipeline.run(video_path, force=force)
     else:
         from bridge.model_handlers import ensure_whisper_model
-
-        inner_task = make_analysis_task(
-            video_path=video_path,
-            settings=ctx.settings.analysis,
-            hw=hw,
-            dirs=ctx.dirs,
-            cache=ctx.cache,
-            force=force,
-        )
+        from vvc.core.assets import ensure_all_required_assets
+        from vvc.hardware import detect_hardware
 
         def task(cancel: CancelToken, emit: Any) -> Any:
+            ensure_all_required_assets(
+                ctx.dirs,
+                whisper_model=ctx.settings.analysis.whisper_model,
+                emit=emit,
+                cancel=cancel,
+            )
+            if ctx.hw is None:
+                ctx.hw = detect_hardware(settings=ctx.settings, force_cpu=ctx.settings.force_cpu)
             ensure_whisper_model(
                 ctx.settings.analysis.whisper_model,
                 ctx.dirs.models,
                 emit=emit,
                 cancel=cancel,
+            )
+            inner_task = make_analysis_task(
+                video_path=video_path,
+                settings=ctx.settings.analysis,
+                hw=ctx.hw,
+                dirs=ctx.dirs,
+                cache=ctx.cache,
+                force=force,
             )
             return inner_task(cancel, emit)
 
@@ -162,6 +205,9 @@ def handle_analysis_rank(ctx: BridgeContext, _params: dict[str, Any]) -> dict[st
 
     if ctx.busy():
         raise RpcError(-32003, "Another background task is already running.")
+
+    import shutil
+    shutil.rmtree(ctx.dirs.cache / "previews", ignore_errors=True)
     hw = _require_hw(ctx)
     if ctx.analysis is None:
         raise VVCError("Run video analysis before re-ranking.")
@@ -179,6 +225,96 @@ def handle_analysis_rank(ctx: BridgeContext, _params: dict[str, Any]) -> dict[st
     return {"task_id": task_id}
 
 
+def handle_analysis_is_cached(ctx: BridgeContext, params: dict[str, Any]) -> dict[str, Any]:
+    raw_path = params.get("path")
+    video_path = Path(raw_path).resolve() if isinstance(raw_path, str) and raw_path.strip() else (ctx.video.path if ctx.video else None)
+    if video_path is None or ctx.cache is None:
+        return {"cached": False}
+    try:
+        hit = ctx.cache.load_latest_for_video(video_path, ctx.settings.analysis.whisper_model, ctx.settings.analysis.language)
+        return {"cached": hit is not None}
+    except Exception:
+        return {"cached": False}
+
+
+def handle_analysis_list_cached(ctx: BridgeContext, _params: dict[str, Any]) -> dict[str, Any]:
+    if ctx.cache is None:
+        return {"items": []}
+    return {"items": ctx.cache.list_cached_videos(limit=12)}
+
+
+def handle_analysis_load_cached(ctx: BridgeContext, params: dict[str, Any]) -> dict[str, Any]:
+    from bridge.serialize import serialize_analysis_summary, serialize_scored_clip, serialize_video_info
+    from vvc.analysis.candidates import generate_candidates
+    from vvc.analysis.scoring import score_candidates, select_adaptive_clips
+
+    raw_path = str(params.get("path") or "").strip()
+    if not raw_path:
+        raise VVCError("'path' is required.")
+    if ctx.cache is None:
+        raise VVCError("Analysis cache is not initialized.")
+
+    video_path = Path(raw_path).resolve()
+    loaded = ctx.cache.load_latest_for_video(
+        video_path,
+        ctx.settings.analysis.whisper_model,
+        ctx.settings.analysis.language,
+    )
+    if loaded is None:
+        raise VVCError("No cached analysis found for this video.")
+
+    res, clips = loaded
+    if clips is None:
+        from vvc.core.events import CancelToken
+
+        eff_min = min(15.0, max(3.0, res.video.duration * 0.4))
+        eff_max = min(60.0, max(eff_min + 1.0, res.video.duration))
+        cands = generate_candidates(
+            transcript=res.transcript,
+            audio=res.audio,
+            visual=res.visual,
+            duration=res.video.duration,
+            min_len=eff_min,
+            max_len=eff_max,
+        )
+        scored = score_candidates(
+            candidates=cands,
+            analysis=res,
+            settings=ctx.settings.analysis,
+            llm=None,
+            cancel=CancelToken(),
+        )
+        clips = select_adaptive_clips(clips=scored, video_duration=res.video.duration)
+        try:
+            ctx.cache.save_clips(res.video.path, res.whisper_model, res.language_hint, clips)
+        except Exception:
+            pass
+
+    ctx.video = res.video
+    ctx.analysis = res
+    ctx.clips = clips
+    ctx.removed_clips = []
+
+    return {
+        "video": serialize_video_info(res.video),
+        "analysis": serialize_analysis_summary(res),
+        "clips": [serialize_scored_clip(c) for c in clips],
+    }
+
+
+def _persist_clips(ctx: BridgeContext) -> None:
+    if ctx.cache is not None and ctx.analysis is not None:
+        try:
+            ctx.cache.save_clips(
+                ctx.analysis.video.path,
+                ctx.analysis.whisper_model,
+                ctx.analysis.language_hint,
+                ctx.clips,
+            )
+        except Exception:
+            pass
+
+
 def handle_task_cancel(ctx: BridgeContext, _params: dict[str, Any]) -> dict[str, Any]:
     if ctx.task is not None and ctx.task.running:
         ctx.task.cancel()
@@ -192,6 +328,14 @@ def handle_cache_info(ctx: BridgeContext, _params: dict[str, Any]) -> dict[str, 
 
 def handle_cache_clear(ctx: BridgeContext, _params: dict[str, Any]) -> dict[str, Any]:
     removed = int(ctx.cache.clear())
+    return {"removed": removed, "size_bytes": int(ctx.cache.size_bytes())}
+
+
+def handle_cache_delete_video(ctx: BridgeContext, params: dict[str, Any]) -> dict[str, Any]:
+    raw_path = str(params.get("path") or "").strip()
+    if not raw_path:
+        raise VVCError("'path' is required.")
+    removed = int(ctx.cache.delete_video(Path(raw_path)))
     return {"removed": removed, "size_bytes": int(ctx.cache.size_bytes())}
 
 
@@ -345,7 +489,16 @@ def handle_reframe_preview(ctx: BridgeContext, params: dict[str, Any]) -> dict[s
 
 
 def handle_preview_clip(ctx: BridgeContext, params: dict[str, Any]) -> dict[str, Any]:
+    import json
+    import tempfile
+    from dataclasses import asdict
+    from vvc.config import FIT_CROP
+    from vvc.media.active_speaker import build_speaker_camera_path
+    from vvc.media.captions import build_ass, subtitles_filter
     from vvc.media.preview import render_preview_clip
+    from vvc.media.reframe import build_frame_camera_path, final_size, preview_filter
+    from vvc.media.reframe_render import render_reframed
+    from vvc.media.trim_silence import find_speech_segments
 
     hw = _require_hw(ctx)
     raw_path = params.get("path")
@@ -357,15 +510,109 @@ def handle_preview_clip(ctx: BridgeContext, params: dict[str, Any]) -> dict[str,
     end = max(start + 0.2, float(params.get("end", start + 5.0)))
     max_height = int(params.get("max_height", 480))
 
-    key = hashlib.md5(f"{video_path}_{start:.2f}_{end:.2f}_{max_height}".encode()).hexdigest()[:14]
+    exp = ctx.settings.export
+    aspect = str(params.get("aspect", exp.aspect))
+    fit = str(params.get("fit", exp.fit))
+    speaker_focus = bool(params.get("speaker_focus", exp.speaker_focus))
+    captions_on = bool(params.get("captions", exp.captions))
+    cap_style = exp.caption_style
+
+    transcript = ctx.analysis.transcript if ctx.analysis is not None else None
+    visual = ctx.analysis.visual if ctx.analysis is not None else None
+    audio = ctx.analysis.audio if ctx.analysis is not None else None
+    video_info = ctx.video if (ctx.video is not None and ctx.video.path.resolve() == video_path) else None
+
+    tr_sig = sum(len(s.words) for s in transcript.segments) if transcript is not None else 0
+    tr_lang = transcript.language if transcript is not None else ""
+    style_sig = json.dumps(asdict(cap_style), sort_keys=True)
+    key_src = f"{video_path}:{start:.3f}:{end:.3f}:{max_height}:{aspect}:{fit}:{speaker_focus}:{captions_on}:{style_sig}:{tr_sig}:{tr_lang}"
+    key = hashlib.sha1(key_src.encode("utf-8")).hexdigest()[:16]
     out_path = ctx.dirs.cache / "previews" / f"prev_{key}.mp4"
-    if not out_path.is_file():
+
+    if out_path.is_file() and out_path.stat().st_size > 0:
+        return {"path": str(out_path)}
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if video_info is None:
         render_preview_clip(hw.ffmpeg_path, video_path, start, end, out_path, max_height=max_height)
+        return {"path": str(out_path)}
+
+    segs = find_speech_segments(transcript, start, end)
+    join_cuts = [s for s, _ in segs[1:]]
+    use_subpixel_pipe = aspect != "Original" and fit == FIT_CROP
+
+    if use_subpixel_pipe:
+        fps = video_info.fps if video_info.fps > 0 else 30.0
+        out_w, out_h = final_size(aspect, fit, video_info.width, video_info.height, max_height)
+        path_arr = None
+        if speaker_focus and (ctx.dirs.models / "light_asd_ava.model").is_file():
+            path_arr = build_speaker_camera_path(
+                ffmpeg_path=hw.ffmpeg_path,
+                models_dir=ctx.dirs.models,
+                video=video_info,
+                t0=start,
+                t1=end,
+                aspect=aspect,
+                fps=fps,
+                audio=audio,
+            )
+        if path_arr is None:
+            path_arr = build_frame_camera_path(
+                video_info,
+                visual,
+                start,
+                end,
+                aspect,
+                fps=fps,
+                extra_cut_times=join_cuts,
+            )
+        with tempfile.TemporaryDirectory(prefix="vvc_prev_") as tmpdir:
+            tmp_dir = Path(tmpdir)
+            vf_extra: list[str] = []
+            pipe_cwd: Path | None = None
+            if captions_on and hw.has_subtitles_filter and transcript is not None and not transcript.is_empty:
+                ass_path = tmp_dir / "captions.ass"
+                if build_ass(transcript, start, end, out_w, out_h, cap_style, ass_path) is not None:
+                    pipe_cwd = tmp_dir
+                    vf_extra.append(subtitles_filter(ass_path.name))
+            render_reframed(
+                ffmpeg_path=hw.ffmpeg_path,
+                src=video_path,
+                t0=start,
+                t1=end,
+                path=path_arr,
+                fps=fps,
+                src_w=video_info.width,
+                src_h=video_info.height,
+                out_w=out_w,
+                out_h=out_h,
+                enc_input_args=[],
+                enc_args=["-c:v", "libx264", "-preset", "ultrafast", "-crf", "30", "-pix_fmt", "yuv420p"],
+                audio_args=["-c:a", "aac", "-b:a", "64k"],
+                dst=out_path,
+                vf_extra=vf_extra,
+                faststart=True,
+                cwd=pipe_cwd,
+            )
+    else:
+        vf_str, _, _ = preview_filter(
+            aspect=aspect,
+            fit=fit,
+            info=video_info,
+            visual=visual,
+            t0=start,
+            t1=end,
+            face_aware=exp.face_aware,
+        )
+        render_preview_clip(hw.ffmpeg_path, video_path, start, end, out_path, max_height=max_height, vf_prefix=vf_str)
+
     return {"path": str(out_path)}
 
 
 def handle_preview_play_external(ctx: BridgeContext, params: dict[str, Any]) -> dict[str, Any]:
-    from vvc.media.preview import find_ffplay, play_segment, render_preview_clip
+    import hashlib
+    from vvc.media.preview import render_preview_clip
+    from vvc.media.reframe import preview_filter
     from vvc.platform_utils import open_path
 
     hw = _require_hw(ctx)
@@ -376,12 +623,27 @@ def handle_preview_play_external(ctx: BridgeContext, params: dict[str, Any]) -> 
 
     start = max(0.0, float(params.get("start", 0.0)))
     end = max(start + 0.2, float(params.get("end", start + 5.0)))
-    ffplay = find_ffplay(hw.ffmpeg_path)
-    if ffplay is not None:
-        play_segment(ffplay, video_path, start, end)
-        return {"mode": "ffplay"}
-    out_path = ctx.dirs.cache / "previews" / "external_preview.mp4"
-    render_preview_clip(hw.ffmpeg_path, video_path, start, end, out_path)
+    aspect = str(params.get("aspect", ctx.settings.export.aspect))
+    fit = str(params.get("fit", ctx.settings.export.fit))
+    face_aware = bool(params.get("face_aware", ctx.settings.export.face_aware))
+
+    vf_str = ""
+    if ctx.video is not None:
+        visual = ctx.analysis.visual if ctx.analysis is not None else None
+        vf_str, _, _ = preview_filter(
+            aspect=aspect,
+            fit=fit,
+            info=ctx.video,
+            visual=visual,
+            t0=start,
+            t1=end,
+            face_aware=face_aware,
+        )
+
+    key = hashlib.sha1(f"{video_path}:{start:.3f}:{end:.3f}:{aspect}:{fit}:{face_aware}:{vf_str}".encode()).hexdigest()[:12]
+    out_path = ctx.dirs.cache / "previews" / f"preview_{key}.mp4"
+    if not out_path.is_file() or out_path.stat().st_size == 0:
+        render_preview_clip(hw.ffmpeg_path, video_path, start, end, out_path, max_height=720, vf_prefix=vf_str)
     open_path(out_path)
     return {"mode": "system", "path": str(out_path)}
 
@@ -520,6 +782,7 @@ def handle_clips_update(ctx: BridgeContext, params: dict[str, Any]) -> dict[str,
             )
         )
     ctx.clips = updated
+    _persist_clips(ctx)
     serialized = [serialize_scored_clip(c) for c in updated]
     ctx.bridge.put(
         __import__("vvc.core.events", fromlist=["ItemEvent"]).ItemEvent(
@@ -582,6 +845,7 @@ def handle_clips_remove(ctx: BridgeContext, params: dict[str, Any]) -> dict[str,
         else:
             kept.append(c)
     ctx.clips = renumber_clips(kept)
+    _persist_clips(ctx)
     serialized = [serialize_scored_clip(c) for c in ctx.clips]
     ctx.bridge.put(
         __import__("vvc.core.events", fromlist=["ItemEvent"]).ItemEvent(
@@ -612,6 +876,7 @@ def handle_clips_restore(ctx: BridgeContext, params: dict[str, Any]) -> dict[str
     ctx.removed_clips = still_removed
     merged = sorted([*ctx.clips, *restored], key=lambda c: (-c.final_score, c.start))
     ctx.clips = renumber_clips(merged)
+    _persist_clips(ctx)
     serialized = [serialize_scored_clip(c) for c in ctx.clips]
     ctx.bridge.put(
         __import__("vvc.core.events", fromlist=["ItemEvent"]).ItemEvent(
@@ -625,6 +890,7 @@ def handle_clips_restore(ctx: BridgeContext, params: dict[str, Any]) -> dict[str
 
 
 def handle_captions_events(ctx: BridgeContext, params: dict[str, Any]) -> dict[str, Any]:
+    import dataclasses
     from bridge.caption_helpers import build_caption_events_payload
 
     if ctx.video is None or ctx.analysis is None:
@@ -641,6 +907,7 @@ def handle_captions_events(ctx: BridgeContext, params: dict[str, Any]) -> dict[s
                 break
 
     exp = ctx.settings.export
+    raw_style = params.get("style") if isinstance(params.get("style"), dict) else dataclasses.asdict(exp.caption_style)
     return build_caption_events_payload(
         transcript=ctx.analysis.transcript,
         t0=t0,
@@ -650,12 +917,13 @@ def handle_captions_events(ctx: BridgeContext, params: dict[str, Any]) -> dict[s
         aspect=str(params.get("aspect", exp.aspect)),
         fit=str(params.get("fit", exp.fit)),
         output_height=int(params.get("output_height", exp.output_height)),
-        raw_style=params.get("style") if isinstance(params.get("style"), dict) else None,
+        raw_style=raw_style,
         word_edits=params.get("word_edits") if isinstance(params.get("word_edits"), dict) else None,
     )
 
 
 def handle_captions_exact_frame(ctx: BridgeContext, params: dict[str, Any]) -> dict[str, Any]:
+    import dataclasses
     from bridge.caption_helpers import render_exact_captioned_frame
 
     hw = _require_hw(ctx)
@@ -674,6 +942,7 @@ def handle_captions_exact_frame(ctx: BridgeContext, params: dict[str, Any]) -> d
 
     t = float(params.get("t", t0))
     exp = ctx.settings.export
+    raw_style = params.get("style") if isinstance(params.get("style"), dict) else dataclasses.asdict(exp.caption_style)
     return render_exact_captioned_frame(
         ffmpeg_path=hw.ffmpeg_path,
         video_info=ctx.video,
@@ -687,10 +956,85 @@ def handle_captions_exact_frame(ctx: BridgeContext, params: dict[str, Any]) -> d
         face_aware=bool(params.get("face_aware", exp.face_aware)),
         output_height=int(params.get("output_height", exp.output_height)),
         burn_captions=bool(params.get("captions", exp.captions)),
-        raw_style=params.get("style") if isinstance(params.get("style"), dict) else None,
+        raw_style=raw_style,
         word_edits=params.get("word_edits") if isinstance(params.get("word_edits"), dict) else None,
         has_subtitles_filter=bool(hw.has_subtitles_filter),
     )
+
+
+def handle_captions_retranscribe(ctx: BridgeContext, params: dict[str, Any]) -> dict[str, Any]:
+    import dataclasses
+    import os
+    from vvc.analysis.audio import load_wav_mono, temp_wav
+    from vvc.analysis.transcribe import create_transcriber
+    from vvc.core.events import CancelToken, Emitter
+
+    raw_lang = params.get("language")
+    if raw_lang is None or str(raw_lang).strip().lower() in ("", "auto"):
+        language: str | None = None
+    else:
+        language = str(raw_lang).strip()
+
+    ctx.settings = dataclasses.replace(
+        ctx.settings,
+        analysis=dataclasses.replace(ctx.settings.analysis, language=language),
+    )
+
+    if ctx.video is None or ctx.analysis is None:
+        return {"language": language or "auto", "updated": False}
+
+    if not ctx.video.has_audio:
+        return {"language": ctx.analysis.transcript.language or (language or "en"), "updated": False}
+
+    if ctx.analysis.language_hint == language and not ctx.analysis.transcript.is_empty:
+        return {"language": ctx.analysis.transcript.language, "updated": False}
+
+    if ctx.cache is not None:
+        cached = ctx.cache.load(ctx.video.path, ctx.settings.analysis.whisper_model, language)
+        if cached is not None and not cached.transcript.is_empty:
+            ctx.analysis = dataclasses.replace(ctx.analysis, transcript=cached.transcript, language_hint=language)
+            return {"language": cached.transcript.language, "updated": True}
+
+    hw = _require_hw(ctx)
+    use_fake = os.environ.get("VVC_FAKE_TRANSCRIBER") == "1"
+    cancel = CancelToken()
+    emit = Emitter(kind="captions", sink=ctx.bridge.put)
+
+    if use_fake:
+        transcriber: Any = _FakeTranscriber()
+        new_transcript = transcriber.transcribe(ctx.video.path, language=language, cancel=cancel)
+    else:
+        from bridge.model_handlers import ensure_whisper_model
+
+        ensure_whisper_model(
+            ctx.settings.analysis.whisper_model,
+            ctx.dirs.models,
+            emit=emit,
+            cancel=cancel,
+        )
+        transcriber = create_transcriber(
+            settings=ctx.settings.analysis,
+            hw=hw,
+            models_dir=ctx.dirs.models,
+            log=emit.log_fn(),
+        )
+        with temp_wav(hw.ffmpeg_path, ctx.video.path, cancel=cancel) as wav_path:
+            audio_samples, _ = load_wav_mono(wav_path) if wav_path is not None else (None, 16000)
+            audio_in: Any = audio_samples if audio_samples is not None else wav_path
+            new_transcript = transcriber.transcribe(
+                audio_in,
+                language=language,
+                cancel=cancel,
+            )
+
+    ctx.analysis = dataclasses.replace(ctx.analysis, transcript=new_transcript, language_hint=language)
+    if ctx.cache is not None:
+        try:
+            ctx.cache.save(ctx.analysis, language)
+        except Exception:
+            pass
+
+    return {"language": new_transcript.language, "updated": True}
 
 
 def handle_export_preflight(ctx: BridgeContext, params: dict[str, Any]) -> dict[str, Any]:
@@ -731,6 +1075,9 @@ def handle_export_start(ctx: BridgeContext, params: dict[str, Any]) -> dict[str,
 
     if ctx.busy():
         raise RpcError(-32003, "Another background task is already running.")
+
+    import shutil
+    shutil.rmtree(ctx.dirs.cache / "previews", ignore_errors=True)
     hw = _require_hw(ctx)
     if ctx.analysis is None:
         raise VVCError("Analyze a video before exporting.")
@@ -773,6 +1120,7 @@ def handle_export_start(ctx: BridgeContext, params: dict[str, Any]) -> dict[str,
                 conflict_mode=conflict_mode,
                 emit=emit,
                 cancel=cancel,
+                models_dir=ctx.dirs.models,
             )
 
         # Group approved clips by effective (captions, caption_style)
@@ -801,6 +1149,7 @@ def handle_export_start(ctx: BridgeContext, params: dict[str, Any]) -> dict[str,
                 conflict_mode=conflict_mode,
                 emit=emit,
                 cancel=cancel,
+                models_dir=ctx.dirs.models,
             )
             all_results.extend(res)
         by_id = {r.clip_id: r for r in all_results}

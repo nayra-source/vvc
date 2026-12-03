@@ -37,46 +37,12 @@ def ensure_yunet(models_dir: Path, assets: Path, log: LogFn | None = None) -> Pa
 
     Never raises; logs and returns None on any failure.
     """
-    # 1. Check in assets directory
-    asset_file = assets / YUNET_NAME
-    if asset_file.is_file() and asset_file.stat().st_size > 100_000:
-        return asset_file
+    from vvc.core.assets import ensure_yunet_model
 
-    # 2. Check in models directory
-    model_file = models_dir / YUNET_NAME
-    if model_file.is_file() and model_file.stat().st_size > 100_000:
-        return model_file
-
-    # 3. Attempt single download to models_dir
-    models_dir.mkdir(parents=True, exist_ok=True)
-    part_file = models_dir / f"{YUNET_NAME}.part"
-    if log is not None:
-        log(f"Downloading YuNet face detection model from '{YUNET_URL}'...")
-
-    try:
-        resp = requests.get(YUNET_URL, timeout=20.0, stream=True)
-        resp.raise_for_status()
-
-        with open(part_file, "wb") as f:
-            for chunk in resp.iter_content(chunk_size=65536):
-                if chunk:
-                    f.write(chunk)
-
-        if part_file.stat().st_size < 100_000:
-            part_file.unlink(missing_ok=True)
-            if log is not None:
-                log("YuNet download failed: file is smaller than expected (<100 KB).")
-            return None
-
-        part_file.replace(model_file)
-        if log is not None:
-            log("YuNet model downloaded successfully.")
-        return model_file
-    except Exception as exc:
-        part_file.unlink(missing_ok=True)
-        if log is not None:
-            log(f"Notice: YuNet model download skipped/failed ({exc}). Falling back to Haar cascade.")
-        return None
+    res = ensure_yunet_model(models_dir=models_dir, assets=assets)
+    if res is None and log is not None:
+        log("Notice: YuNet model download skipped/failed. Falling back to Haar cascade.")
+    return res
 
 
 def analyze_visual(

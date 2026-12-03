@@ -314,16 +314,18 @@ def detect_hardware(
             EncoderChoice("h264_nvenc", hardware=True),
             EncoderChoice("h264_qsv", hardware=True),
         ]
-        vaapi_dev = Path("/") / "dev" / "dri" / "renderD128"
-        if vaapi_dev.exists():
-            candidates.append(
-                EncoderChoice(
-                    "h264_vaapi",
-                    input_args=("-vaapi_device", str(vaapi_dev)),
-                    filter_suffix="format=nv12,hwupload",
-                    hardware=True,
-                )
-            )
+        dri_dir = Path("/") / "dev" / "dri"
+        if dri_dir.is_dir():
+            for vaapi_dev in sorted(dri_dir.glob("renderD*")):
+                if vaapi_dev.exists():
+                    candidates.append(
+                        EncoderChoice(
+                            "h264_vaapi",
+                            input_args=("-vaapi_device", str(vaapi_dev)),
+                            filter_suffix="format=nv12,hwupload",
+                            hardware=True,
+                        )
+                    )
     elif current_os == "macos":
         candidates = [
             EncoderChoice("h264_videotoolbox", hardware=True),

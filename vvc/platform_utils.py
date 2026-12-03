@@ -82,6 +82,7 @@ class AppDirs:
     logs: Path
     models: Path
     temp: Path
+    bin: Path
 
 
 def get_app_dirs() -> AppDirs:
@@ -92,11 +93,13 @@ def get_app_dirs() -> AppDirs:
     config_dir = Path(platformdirs.user_config_path(appname=app_name))
     cache_dir = Path(platformdirs.user_cache_path(appname=app_name))
     logs_dir = Path(platformdirs.user_log_path(appname=app_name))
-    models_dir = Path(platformdirs.user_data_path(appname=app_name)) / "models"
+    data_dir = Path(platformdirs.user_data_path(appname=app_name))
+    models_dir = data_dir / "models"
+    bin_dir = data_dir / "bin"
     temp_dir = cache_dir / "tmp"
 
     try:
-        for d in (config_dir, cache_dir, logs_dir, models_dir, temp_dir):
+        for d in (config_dir, cache_dir, logs_dir, models_dir, bin_dir, temp_dir):
             d.mkdir(parents=True, exist_ok=True)
             probe = d / ".write_probe"
             probe.write_text("ok", encoding="utf-8")
@@ -117,9 +120,10 @@ def get_app_dirs() -> AppDirs:
         cache_dir = base / "cache"
         logs_dir = base / "logs"
         models_dir = base / "models"
+        bin_dir = base / "bin"
         temp_dir = cache_dir / "tmp"
 
-        for d in (config_dir, cache_dir, logs_dir, models_dir, temp_dir):
+        for d in (config_dir, cache_dir, logs_dir, models_dir, bin_dir, temp_dir):
             d.mkdir(parents=True, exist_ok=True)
 
     return AppDirs(
@@ -128,6 +132,7 @@ def get_app_dirs() -> AppDirs:
         logs=logs_dir,
         models=models_dir,
         temp=temp_dir,
+        bin=bin_dir,
     )
 
 
@@ -233,6 +238,8 @@ def popen_kwargs() -> dict:
 
 def extra_search_dirs() -> list[Path]:
     """Return standard executable search directories where ffmpeg/ffprobe often reside."""
+    if os.environ.get("VVC_NO_SYSTEM_TOOLS") == "1":
+        return []
     current_os = os_name()
     if current_os == "macos":
         return [
@@ -290,13 +297,23 @@ def resolve_tool(name: str, override: str = "", override_path: Path | None = Non
                 if cand.is_file() and _is_executable(cand):
                     return cand.resolve()
 
-    found = shutil.which(name)
-    if found:
-        p = Path(found)
-        if p.is_file() and _is_executable(p):
-            return p.resolve()
+    if os.environ.get("VVC_NO_SYSTEM_TOOLS") != "1":
+        found = shutil.which(name)
+        if found:
+            p = Path(found)
+            if p.is_file() and _is_executable(p):
+                return p.resolve()
 
     names = [f"{name}.exe", name] if sys.platform.startswith("win") else [name]
+    try:
+        app_bin = get_app_dirs().bin
+        for n in names:
+            cand = app_bin / n
+            if cand.is_file() and _is_executable(cand):
+                return cand.resolve()
+    except Exception:
+        pass
+
     for search_dir in extra_search_dirs():
         for n in names:
             cand = search_dir / n

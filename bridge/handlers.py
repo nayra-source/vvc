@@ -61,12 +61,18 @@ from bridge.serialize import (
     serialize_self_test_item,
 )
 from bridge.task_handlers import (
+    handle_analysis_is_cached,
+    handle_analysis_list_cached,
+    handle_analysis_load_cached,
     handle_analysis_rank,
     handle_analysis_start,
+    handle_assets_ensure,
     handle_cache_clear,
+    handle_cache_delete_video,
     handle_cache_info,
     handle_captions_events,
     handle_captions_exact_frame,
+    handle_captions_retranscribe,
     handle_clips_remove,
     handle_clips_restore,
     handle_clips_update,
@@ -182,6 +188,8 @@ class BridgeContext:
             self.task.join(timeout=2.0)
         self._stop_event.set()
         self._pump_thread.join(timeout=1.0)
+        import shutil
+        shutil.rmtree(self.dirs.cache / "previews", ignore_errors=True)
 
 
 def handle_app_init(ctx: BridgeContext, _params: dict[str, Any]) -> dict[str, Any]:
@@ -282,10 +290,14 @@ HANDLERS: dict[str, Callable[[BridgeContext, dict[str, Any]], Any]] = {
     "selftest.run": handle_selftest_run,
     "video.probe": handle_video_probe,
     "analysis.start": handle_analysis_start,
+    "analysis.is_cached": handle_analysis_is_cached,
+    "analysis.list_cached": handle_analysis_list_cached,
+    "analysis.load_cached": handle_analysis_load_cached,
     "analysis.rank": handle_analysis_rank,
     "analysis.cancel": handle_task_cancel,
     "cache.info": handle_cache_info,
     "cache.clear": handle_cache_clear,
+    "cache.delete_video": handle_cache_delete_video,
     "ollama.test": handle_ollama_test,
     "thumbs.get": handle_thumbs_get,
     "frame.get": handle_frame_get,
@@ -296,6 +308,7 @@ HANDLERS: dict[str, Callable[[BridgeContext, dict[str, Any]], Any]] = {
     "reframe.plan": handle_reframe_plan,
     "captions.events": handle_captions_events,
     "captions.exact_frame": handle_captions_exact_frame,
+    "captions.retranscribe": handle_captions_retranscribe,
     "preview.clip": handle_preview_clip,
     "preview.play_external": handle_preview_play_external,
     "export.preflight": handle_export_preflight,
@@ -319,6 +332,7 @@ HANDLERS: dict[str, Callable[[BridgeContext, dict[str, Any]], Any]] = {
     "report.open": handle_report_open,
     "models.status": handle_models_status,
     "models.ensure": handle_models_ensure,
+    "assets.ensure": handle_assets_ensure,
     "debug.active_procs": handle_debug_active_procs,
     "debug.inject_fixture": handle_debug_inject_fixture,
 }
