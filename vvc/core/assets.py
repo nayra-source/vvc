@@ -201,7 +201,7 @@ def download_file(
                 cancel.raise_if_cancelled()
 
             existing = part.stat().st_size if part.is_file() else 0
-            headers = {"User-Agent": "ViralVideoClipper/1.3.0"}
+            headers = {"User-Agent": "ViralVideoClipper/1.3.1"}
             if existing > 0:
                 headers["Range"] = f"bytes={existing}-"
 
