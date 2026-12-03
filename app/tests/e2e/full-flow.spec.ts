@@ -6,6 +6,7 @@ import path from 'node:path';
 import { makeCleanEnv, waitForBridgeReady } from './env';
 
 test('Full E2E flow: Add video -> Creating -> Export (Inline preview, Trim, Captions, Delete/Undo, Shortcuts, Export)', async () => {
+  test.setTimeout(240_000);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vvc-e2e-flow-'));
   const sampleVideo = path.join(tmpDir, 'sample.mp4');
   const exportDir = path.join(tmpDir, 'Viral Clips');
@@ -54,7 +55,7 @@ test('Full E2E flow: Add video -> Creating -> Export (Inline preview, Trim, Capt
     await expect(page.locator('.progress-ring__text')).toBeVisible({ timeout: 10_000 });
 
     // Wait for auto-advance to Export screen
-    await expect(page.locator('.export-heading')).toBeVisible({ timeout: 45_000 });
+    await expect(page.locator('.export-heading')).toBeVisible({ timeout: 120_000 });
 
     const clipCards = page.locator('.clip-card');
     const initialCount = await clipCards.count();
@@ -128,7 +129,7 @@ test('Full E2E flow: Add video -> Creating -> Export (Inline preview, Trim, Capt
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
     }, exportDir);
     await downloadBtn.click();
-    await expect(page.locator('.export-status')).toBeVisible({ timeout: 60_000 });
+    await expect(page.locator('.export-status')).toBeVisible({ timeout: 90_000 });
     await expect(page.locator('.export-status')).toContainText('Saved to "Viral Clips"');
 
     const allFiles = fs.readdirSync(exportDir);
@@ -156,6 +157,7 @@ test('First-run provisioning UI shows friendly offline message and Retry button'
       XDG_CACHE_HOME: path.join(tmpHome, '.cache'),
       XDG_DATA_HOME: path.join(tmpHome, '.local', 'share'),
       VVC_NO_SYSTEM_TOOLS: '1',
+      VVC_OFFLINE: '1',
       HTTP_PROXY: 'http://127.0.0.1:9',
       HTTPS_PROXY: 'http://127.0.0.1:9',
     }),

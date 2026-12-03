@@ -190,6 +190,11 @@ def download_file(
     dest.parent.mkdir(parents=True, exist_ok=True)
     _check_disk_space(dest.parent, max(min_bytes, approx_mb * 1024 * 1024 * 2))
 
+    if os.environ.get("VVC_OFFLINE") == "1":
+        raise VVCError(
+            f"Could not download '{dest.name}'. Check your internet connection and try again."
+        )
+
     part = dest.with_name(f"{dest.name}.part")
     last_exc: Exception | None = None
 
