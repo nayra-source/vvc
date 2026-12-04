@@ -6,7 +6,13 @@ from dataclasses import replace
 from vvc.analysis.audio import window_audio_score
 from vvc.analysis.text import OllamaClient, TextScore, TextScorer, llm_blend
 from vvc.analysis.visual import window_visual_score
-from vvc.config import BOUNDARY_BONUS, WEIGHT_AUDIO, WEIGHT_TEXT, WEIGHT_VISUAL
+from vvc.config import (
+    BOUNDARY_BONUS,
+    MIN_CLIP_SCORE_THRESHOLD,
+    WEIGHT_AUDIO,
+    WEIGHT_TEXT,
+    WEIGHT_VISUAL,
+)
 from vvc.core.events import CancelToken, LogFn, ProgressFn
 from vvc.models import AnalysisResult, AnalysisSettings, Candidate, ScoredClip
 
@@ -203,5 +209,30 @@ def select_adaptive_clips(
     for clip in non_overlapping[1:]:
         if clip.final_score >= adaptive_floor:
             selected.append(clip)
+
+    return [replace(c, rank=idx, id=idx) for idx, c in enumerate(selected, start=1)]
+
+
+def select_qualified_clips(
+    clips: list[ScoredClip],
+    min_score: int = MIN_CLIP_SCORE_THRESHOLD,
+    max_score: int = 100,
+    max_overlap: float = 0.25,
+) -> list[ScoredClip]:
+    """Return every non-overlapping clip with final_score in [min_score, max_score], sorted descending."""
+    if not clips:
+        return []
+
+    qualified = [
+        c for c in clips
+        if min_score <= c.final_score <= max_score
+    ]
+    qualified.sort(key=lambda c: c.final_score, reverse=True)
+
+    selected: list[ScoredClip] = []
+    for clip in qualified:
+        if any(overlap_ratio(clip.start, clip.end, s.start, s.end) > max_overlap for s in selected):
+            continue
+        selected.append(clip)
 
     return [replace(c, rank=idx, id=idx) for idx, c in enumerate(selected, start=1)]

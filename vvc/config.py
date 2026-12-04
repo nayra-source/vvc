@@ -6,13 +6,45 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from vvc.languages import UI_LANGUAGE_ORDER, migrate_legacy_language
 from vvc.models import AnalysisSettings, CaptionStyle, ExportSettings
 
 # --------------------------------------------------------------------------- #
 # General Application Constants
 # --------------------------------------------------------------------------- #
 APP_NAME = "Viral Video Clipper"
-PIPELINE_VERSION = 2
+PIPELINE_VERSION = 4
+MIN_CLIP_SCORE_THRESHOLD: int = 40
+DEFAULT_MIN_DURATION: float = 15.0
+DEFAULT_MAX_DURATION: float = 60.0
+MIN_DURATION_LIMIT: float = 5.0
+MAX_DURATION_LIMIT: float = 600.0
+
+SUPPORTED_CAPTION_LANGUAGES: tuple[str, ...] = UI_LANGUAGE_ORDER
+
+TRANSLATION_MODELS: dict[str, dict[str, Any]] = {
+    "nllb-200-distilled-600M": {
+        "repo_id": "JustFrederik/nllb-200-distilled-600M-ct2-int8",
+        # TODO: Replace "main" with the exact 40-char commit SHA from
+        # https://huggingface.co/JustFrederik/nllb-200-distilled-600M-ct2-int8/commits/main
+        # (could not query huggingface.co in this offline sandbox).
+        "revision": "main",
+        "approx_mb": 650,
+        "license": "CC-BY-NC-4.0",
+        "commercial_use": False,
+        "required_files": (
+            "config.json",
+            "model.bin",
+            "shared_vocabulary.txt",
+            "tokenizer.json",
+        ),
+        # TODO: Populate SHA-256 checksums for every file in required_files from the Hugging Face
+        # file pages (LFS SHA-256). verify_nllb_checksums() fails loudly while any entry is missing.
+        "file_sha256": {},
+        "languages": "flores-200",
+    },
+}
+DEFAULT_TRANSLATION_MODEL = "nllb-200-distilled-600M"
 
 VIDEO_EXTS: set[str] = {
     ".mp4",
@@ -228,15 +260,15 @@ def _parse_analysis_settings(data: dict[str, Any]) -> AnalysisSettings:
 
     raw_min = data.get("min_duration", defaults.min_duration)
     try:
-        min_duration = max(5.0, float(raw_min))
+        min_duration = max(MIN_DURATION_LIMIT, min(MAX_DURATION_LIMIT - 1.0, float(raw_min)))
     except (TypeError, ValueError):
         min_duration = defaults.min_duration
 
     raw_max = data.get("max_duration", defaults.max_duration)
     try:
-        max_duration = max(min_duration, float(raw_max))
+        max_duration = max(min_duration + 1.0, min(MAX_DURATION_LIMIT, float(raw_max)))
     except (TypeError, ValueError):
-        max_duration = max(min_duration, defaults.max_duration)
+        max_duration = max(min_duration + 1.0, min(MAX_DURATION_LIMIT, defaults.max_duration))
 
     raw_top = data.get("top_n", defaults.top_n)
     try:
@@ -257,6 +289,16 @@ def _parse_analysis_settings(data: dict[str, Any]) -> AnalysisSettings:
         language = str(language).strip()
         if language.lower() in ("", "auto"):
             language = None
+    raw_hi_style = str(data.get("hindi_caption_style", defaults.hindi_caption_style)).strip().lower()
+    hindi_caption_style = raw_hi_style if raw_hi_style in ("hinglish", "devanagari") else defaults.hindi_caption_style
+    language = migrate_legacy_language(language, hindi_caption_style)
+    if language == "hi-deva":
+        hindi_caption_style = "devanagari"
+    elif language == "hi-latn":
+        hindi_caption_style = "hinglish"
+    raw_zh_script = str(data.get("chinese_script", defaults.chinese_script)).strip().lower()
+    chinese_script = raw_zh_script if raw_zh_script in ("simplified", "traditional") else defaults.chinese_script
+    auto_model_for_language = bool(data.get("auto_model_for_language", defaults.auto_model_for_language))
     use_llm = bool(data.get("use_llm", defaults.use_llm))
     ollama_model = str(data.get("ollama_model", defaults.ollama_model))
     ollama_url = str(data.get("ollama_url", defaults.ollama_url))
@@ -269,6 +311,9 @@ def _parse_analysis_settings(data: dict[str, Any]) -> AnalysisSettings:
         whisper_model=whisper_model,
         device=device,
         language=language,
+        hindi_caption_style=hindi_caption_style,
+        chinese_script=chinese_script,
+        auto_model_for_language=auto_model_for_language,
         use_llm=use_llm,
         ollama_model=ollama_model,
         ollama_url=ollama_url,
@@ -476,6 +521,9 @@ def save_settings(settings: AppSettings, path: Path) -> None:
             "whisper_model": settings.analysis.whisper_model,
             "device": settings.analysis.device,
             "language": settings.analysis.language,
+            "hindi_caption_style": settings.analysis.hindi_caption_style,
+            "chinese_script": settings.analysis.chinese_script,
+            "auto_model_for_language": settings.analysis.auto_model_for_language,
             "use_llm": settings.analysis.use_llm,
             "ollama_model": settings.analysis.ollama_model,
             "ollama_url": settings.analysis.ollama_url,

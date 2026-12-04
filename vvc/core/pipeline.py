@@ -12,14 +12,22 @@ import numpy as np
 
 from vvc.analysis.audio import analyze_audio, load_wav_mono, temp_wav
 from vvc.analysis.candidates import generate_candidates
-from vvc.analysis.scoring import score_candidates, select_adaptive_clips
-from vvc.analysis.text import OllamaClient
+from vvc.analysis.script_guard import apply_language_postprocessing_and_guard
+from vvc.analysis.scoring import score_candidates, select_qualified_clips
+from vvc.analysis.text import OllamaClient, build_translations_with_status
 from vvc.analysis.transcribe import Transcriber, create_transcriber
+from vvc.analysis.translate import NllbTranslator, normalize_iso_lang
 from vvc.analysis.visual import analyze_visual
-from vvc.config import PIPELINE_VERSION, VIDEO_EXTS
+from vvc.config import (
+    DEFAULT_TRANSLATION_MODEL,
+    MIN_CLIP_SCORE_THRESHOLD,
+    PIPELINE_VERSION,
+    VIDEO_EXTS,
+)
 from vvc.core.cache import AnalysisCache
 from vvc.core.events import CancelToken, Emitter
 from vvc.hardware import HardwareInfo
+from vvc.languages import get_asr_code, resolve_caption_language
 from vvc.media.export import export_clips
 from vvc.media.probe import probe
 from vvc.models import (
@@ -121,6 +129,21 @@ class AnalysisPipeline:
             0.03,
             "Extracting audio...",
             telemetry={"subStage": "audio_extracting", "realPercent": 3, "durationSec": round(info.duration, 1)},
+        )
+
+        # Check local Ollama availability and notify UI
+        ollama_probe = OllamaClient(
+            url=self.settings.ollama_url,
+            model=self.settings.ollama_model,
+            log=self.emit.log_fn(),
+        )
+        ollama_ok = bool(ollama_probe.available())
+        self.emit.item(
+            "ollama_status",
+            {
+                "connected": ollama_ok,
+                "model": ollama_probe.model if ollama_ok else None,
+            },
         )
 
         t_start = time.time()
@@ -226,9 +249,10 @@ class AnalysisPipeline:
                     _update_combined_progress("transcribe", overall, f"Transcribing: {msg}" if msg else "Transcribing", telem)
 
                 audio_in: Path | np.ndarray = audio_samples if audio_samples is not None else wav_path
+                asr_language = get_asr_code(self.settings.language)
                 return self._transcriber.transcribe(
                     audio_in,
-                    language=self.settings.language,
+                    language=asr_language,
                     cancel=self.cancel,
                     on_progress=_on_transcribe,
                 )
@@ -275,7 +299,96 @@ class AnalysisPipeline:
                 audio_telem["timestampHint"] = peak_ts
             _update_combined_progress("audio_features", 0.90, "Audio analysis complete", audio_telem)
 
-        # 6. Assemble AnalysisResult and save to cache
+        # 6. Post-ASR script guard, unified post-processing (e.g. Hinglish), and explicit translation
+        translations: dict[str, Transcript] = {}
+        if not transcript.is_empty:
+            self.cancel.raise_if_cancelled()
+            target_spec = resolve_caption_language(self.settings)
+            detected_asr = get_asr_code(transcript.language)
+            target_asr = target_spec.asr_code if target_spec is not None else None
+            translations = {"auto": transcript}
+            if detected_asr is not None:
+                translations[detected_asr] = transcript
+
+            if target_asr is not None and target_asr != detected_asr:
+                self.emit.progress("captions_prep", 0.90, f"Translating captions ({target_asr})...")
+                ollama_tr: OllamaClient | None = None
+                cand_llm = OllamaClient(
+                    url=self.settings.ollama_url,
+                    model=self.settings.ollama_model,
+                    log=self.emit.log_fn(),
+                )
+                if cand_llm.available():
+                    ollama_tr = cand_llm
+                nllb_tr = NllbTranslator(
+                    model_dir=self.dirs.models / DEFAULT_TRANSLATION_MODEL,
+                    device="cpu",
+                    compute_type="int8",
+                )
+
+                def _on_tr_prog(frac: float, msg: str = "") -> None:
+                    self.emit.progress("captions_prep", 0.90 + max(0.0, min(1.0, frac)) * 0.04, msg)
+
+                outcome = build_translations_with_status(
+                    transcript=transcript,
+                    target_languages=(target_asr,),
+                    llm=ollama_tr,
+                    nllb=nllb_tr,
+                    cancel=self.cancel,
+                    on_progress=_on_tr_prog,
+                    log=self.emit.log_fn(),
+                )
+                translations.update(outcome.translations)
+                translated_tr = outcome.translations.get(target_asr)
+                if translated_tr is not None and not translated_tr.is_empty:
+                    transcript = translated_tr
+                    if self.cache is not None:
+                        try:
+                            self.cache.save_translation(
+                                resolved_video,
+                                self.settings.whisper_model,
+                                target_asr,
+                                outcome.engine_used,
+                                translated_tr,
+                            )
+                        except Exception:
+                            pass
+                self.emit.item(
+                    "translation_status",
+                    {
+                        "engine": outcome.engine_used,
+                        "target_lang": target_asr,
+                        "reason": outcome.unavailable_reason,
+                    },
+                )
+
+            def _retranscribe_forced(forced_asr: str) -> Transcript:
+                import dataclasses as _dc
+                assert self._transcriber is not None
+                retry_settings = _dc.replace(self.settings, language=forced_asr)
+                retry_tr = create_transcriber(
+                    settings=retry_settings,
+                    hw=self.hw,
+                    models_dir=self.dirs.models,
+                    log=self.emit.log_fn(),
+                )
+                with temp_wav(self.hw.ffmpeg_path, resolved_video, cancel=self.cancel) as retry_wav:
+                    retry_samples, _ = load_wav_mono(retry_wav) if retry_wav is not None else (None, 16000)
+                    retry_in: Path | np.ndarray = retry_samples if retry_samples is not None else retry_wav
+                    return retry_tr.transcribe(retry_in, language=forced_asr, cancel=self.cancel)
+
+            transcript, _guard_notice = apply_language_postprocessing_and_guard(
+                transcript,
+                target_spec,
+                retranscribe_fn=_retranscribe_forced if self._transcriber is not None else None,
+                emit=self.emit,
+            )
+            if target_spec is not None:
+                translations[target_spec.code] = transcript
+            else:
+                translations["auto"] = transcript
+
+        # 7. Assemble AnalysisResult and save to cache
         result = AnalysisResult(
             video=info,
             transcript=transcript,
@@ -285,6 +398,7 @@ class AnalysisPipeline:
             language_hint=self.settings.language,
             pipeline_version=PIPELINE_VERSION,
             created_at=time.time(),
+            translations=translations,
         )
 
         if self.cache is not None:
@@ -313,9 +427,15 @@ class AnalysisPipeline:
         else:
             self.emit.log("Ollama not available; using non-LLM heuristic scoring path.")
 
-        # 2. Candidate generation (adaptive 15-60s range, scaled down for short videos)
-        eff_min = min(15.0, max(3.0, result.video.duration * 0.4))
-        eff_max = min(60.0, max(eff_min + 1.0, result.video.duration))
+        # 2. Candidate generation using user-configured [min_duration, max_duration]
+        #    (scaled down only if the source video itself is shorter than min_duration)
+        req_min = max(5.0, float(self.settings.min_duration))
+        req_max = max(req_min + 1.0, float(self.settings.max_duration))
+        if result.video.duration < req_min:
+            eff_min = min(req_min, max(3.0, result.video.duration * 0.4))
+        else:
+            eff_min = req_min
+        eff_max = min(req_max, max(eff_min + 1.0, result.video.duration))
         candidates = generate_candidates(
             transcript=result.transcript,
             audio=result.audio,
@@ -366,10 +486,10 @@ class AnalysisPipeline:
             log=self.emit.log_fn(),
         )
 
-        # 4. Adaptive clip selection based on video length and score distribution
-        top_clips = select_adaptive_clips(
+        # 4. Return every non-overlapping clip scoring >= MIN_CLIP_SCORE_THRESHOLD (40..100)
+        top_clips = select_qualified_clips(
             clips=scored,
-            video_duration=result.video.duration,
+            min_score=MIN_CLIP_SCORE_THRESHOLD,
         )
 
         if not top_clips:

@@ -1,29 +1,39 @@
 import { client, toMediaUrl } from '../api/client';
-import type { ScoredClip } from '../api/types';
+import type { CaptionEventItem, CaptionStyle, ScoredClip } from '../api/types';
 import { store, type AppStoreState } from '../state/store';
 import { createBadge, createButton, createCheckbox, openConfirmModal, openConflictModal, type ToastManager } from '../ui';
 import { openCaptionModal } from '../ui/CaptionModal';
 import { openTrimModal } from '../ui/TrimModal';
 import { plural } from '../utils/format';
 
-const CAPTION_LANGUAGES: ReadonlyArray<{ value: string; label: string }> = [
-  { value: 'en', label: 'English' },
-  { value: 'auto', label: 'Auto-detect' },
-  { value: 'es', label: 'Spanish' },
-  { value: 'fr', label: 'French' },
-  { value: 'de', label: 'German' },
-  { value: 'pt', label: 'Portuguese' },
-  { value: 'it', label: 'Italian' },
-  { value: 'hi', label: 'Hindi' },
-  { value: 'ja', label: 'Japanese' },
-  { value: 'ko', label: 'Korean' },
-  { value: 'zh', label: 'Chinese' },
-  { value: 'ar', label: 'Arabic' },
-  { value: 'ru', label: 'Russian' },
-];
-
 const clipThumbCache = new Map<string, string>();
 const clipPreviewCache = new Map<string, string>();
+const clipCaptionEventsCache = new Map<string, CaptionEventItem[]>();
+const exportCaptionSyncMap = new WeakMap<HTMLElement, Set<(state: AppStoreState, reloadEvents?: boolean) => void>>();
+
+const CLIPS_PAGE_SIZE = 24;
+let clipScoreFilter: 'all' | '60' | '80' = 'all';
+let clipSortOrder: 'score' | 'timeline' = 'score';
+let clipVisibleLimit = CLIPS_PAGE_SIZE;
+
+export function clearExportCaches(): void {
+  pauseActiveCardVideo();
+  clipThumbCache.clear();
+  clipPreviewCache.clear();
+  clipCaptionEventsCache.clear();
+  clipPlayButtons.clear();
+  activeCardVideo = null;
+  activePreviewCloseFn = null;
+  clipVisibleLimit = CLIPS_PAGE_SIZE;
+}
+
+export function syncExportCaptions(container: HTMLElement, state: AppStoreState, reloadEvents = false): boolean {
+  const screen = container.querySelector<HTMLElement>('.screen-export');
+  if (!screen) return false;
+  const fns = exportCaptionSyncMap.get(screen);
+  fns?.forEach((fn) => fn(state, reloadEvents));
+  return true;
+}
 let activeCardVideo: { video: HTMLVideoElement; syncUi: () => void } | null = null;
 const clipPlayButtons = new Set<{ btn: HTMLButtonElement; getVideo: () => HTMLVideoElement | null }>();
 
@@ -140,7 +150,7 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
 
   const heading = document.createElement('h1');
   heading.className = 't-page-title export-heading';
-  heading.textContent = `${clips.length} ${clips.length === 1 ? 'clip is' : 'clips are'} ready`;
+  heading.textContent = `${clips.length} ${clips.length === 1 ? 'clip' : 'clips'} found (score 40\u2013100)`;
 
   const subtitleRow = document.createElement('div');
   subtitleRow.className = 'export-subtitle-row';
@@ -151,42 +161,6 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
 
   const captionControls = document.createElement('div');
   captionControls.className = 'export-caption-controls';
-
-  const langSelect = document.createElement('select');
-  langSelect.id = 'export-caption-language';
-  langSelect.className = 'vvc-select export-lang-select';
-  langSelect.setAttribute('aria-label', 'Caption language');
-  const rawLang = state.settings?.analysis.language;
-  const currentLang = rawLang === null ? 'auto' : (rawLang || 'en');
-  langSelect.disabled = isExporting;
-  CAPTION_LANGUAGES.forEach((opt) => {
-    const o = document.createElement('option');
-    o.value = opt.value;
-    o.textContent = opt.label;
-    o.selected = opt.value === currentLang;
-    langSelect.appendChild(o);
-  });
-  langSelect.addEventListener('change', () => {
-    const chosen = langSelect.value;
-    const chosenLabel = CAPTION_LANGUAGES.find((l) => l.value === chosen)?.label ?? chosen;
-    const s = store.getState().settings;
-    if (!s) return;
-    const next = structuredClone(s);
-    const normalizedLang = chosen === 'auto' ? null : chosen;
-    next.analysis.language = normalizedLang;
-    langSelect.disabled = true;
-    store.setSettings(next);
-    void client.setSettings(next).catch(() => undefined);
-    void client.captionsRetranscribe(normalizedLang).then(() => {
-      toasts.show(`Captions updated (${chosenLabel})`, 'ok');
-      renderExportScreen(container, store.getState(), toasts);
-    }).catch((err) => {
-      const msg = err instanceof Error ? err.message : String(err);
-      toasts.show(`Could not update captions: ${msg}`, 'danger');
-    }).finally(() => {
-      langSelect.disabled = false;
-    });
-  });
 
   const customizeCaptionsBtn = createButton({
     label: 'Customize captions',
@@ -200,7 +174,7 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
   customizeCaptionsBtn.el.classList.add('export-select-btn');
   customizeCaptionsBtn.el.dataset.testid = 'customize-captions-btn';
 
-  captionControls.append(langSelect, customizeCaptionsBtn.el);
+  captionControls.append(customizeCaptionsBtn.el);
   subtitleRow.append(subtitle, captionControls);
 
   const selectedCount = clips.filter((c) => c.approved).length;
@@ -275,7 +249,56 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
 
   speakerToggleWrap.append(speakerCheckbox.el, speakerLabel);
 
-  selectBar.append(selectAllBtn.el, deselectAllBtn.el, speakerToggleWrap);
+  const minScoreVal = clipScoreFilter === '80' ? 80 : clipScoreFilter === '60' ? 60 : 0;
+  const filteredClips = clips
+    .filter((c) => c.final_score >= minScoreVal)
+    .slice()
+    .sort((a, b) => (clipSortOrder === 'timeline' ? a.start - b.start : b.final_score - a.final_score));
+  const visibleClips = filteredClips.slice(0, clipVisibleLimit);
+
+  const filterSelect = document.createElement('select');
+  filterSelect.className = 'vvc-select';
+  filterSelect.setAttribute('aria-label', 'Filter clips by score');
+  filterSelect.style.width = 'auto';
+  filterSelect.style.minWidth = '115px';
+  [
+    { value: 'all', label: 'All (40–100)' },
+    { value: '60', label: 'Score 60+' },
+    { value: '80', label: 'Score 80+' },
+  ].forEach((opt) => {
+    const o = document.createElement('option');
+    o.value = opt.value;
+    o.textContent = opt.label;
+    o.selected = opt.value === clipScoreFilter;
+    filterSelect.appendChild(o);
+  });
+  filterSelect.addEventListener('change', () => {
+    clipScoreFilter = (filterSelect.value as 'all' | '60' | '80') || 'all';
+    clipVisibleLimit = CLIPS_PAGE_SIZE;
+    renderExportScreen(container, store.getState(), toasts);
+  });
+
+  const sortSelect = document.createElement('select');
+  sortSelect.className = 'vvc-select';
+  sortSelect.setAttribute('aria-label', 'Sort clips');
+  sortSelect.style.width = 'auto';
+  sortSelect.style.minWidth = '130px';
+  [
+    { value: 'score', label: 'Highest score' },
+    { value: 'timeline', label: 'Timeline order' },
+  ].forEach((opt) => {
+    const o = document.createElement('option');
+    o.value = opt.value;
+    o.textContent = opt.label;
+    o.selected = opt.value === clipSortOrder;
+    sortSelect.appendChild(o);
+  });
+  sortSelect.addEventListener('change', () => {
+    clipSortOrder = (sortSelect.value as 'score' | 'timeline') || 'score';
+    renderExportScreen(container, store.getState(), toasts);
+  });
+
+  selectBar.append(selectAllBtn.el, deselectAllBtn.el, filterSelect, sortSelect, speakerToggleWrap);
 
   const grid = document.createElement('div');
   grid.className = 'clip-grid';
@@ -299,12 +322,12 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
     aspect: state.settings?.export.aspect ?? '9:16 Vertical',
     fit: state.settings?.export.fit ?? 'crop',
     speaker_focus: state.settings?.export.speaker_focus ?? true,
-    captions: state.settings?.export.captions ?? true,
-    caption_style: state.settings?.export.caption_style ?? null,
-    language: state.settings?.analysis.language ?? 'en',
   });
 
-  clips.forEach((clip) => {
+  const screenSyncFns = new Set<(s: AppStoreState, reloadEvents?: boolean) => void>();
+  exportCaptionSyncMap.set(screen, screenSyncFns);
+
+  visibleClips.forEach((clip) => {
     const card = document.createElement('div');
     card.className = 'clip-card';
     card.dataset.testid = `clip-card-${clip.id}`;
@@ -482,6 +505,121 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
       muteBtn.setAttribute('aria-label', videoEl.muted ? `Unmute clip ${clip.rank}` : `Mute clip ${clip.rank}`);
     };
 
+    const liveCaptionOverlay = document.createElement('div');
+    liveCaptionOverlay.className = 'clip-card__caption-overlay';
+    liveCaptionOverlay.hidden = true;
+
+    let clipCaptionEvents: CaptionEventItem[] = [];
+    let eventsLoadedForLang: string | null = null;
+
+    const getStyleSnapshot = (s: AppStoreState): { enabled: boolean; style: CaptionStyle; lang: string } => {
+      const exp = s.settings?.export;
+      const rawLang = s.settings?.analysis.language;
+      const lang = rawLang === null ? 'auto' : (rawLang || 'en');
+      return {
+        enabled: exp?.captions ?? true,
+        style: exp?.caption_style ?? {
+          font: '',
+          size_ratio: 0.055,
+          primary_color: '#FFFFFF',
+          highlight_color: '#FFD400',
+          outline_color: '#000000',
+          outline: 3.0,
+          position: 'bottom',
+          margin_v_ratio: 0.08,
+          words_per_line: 4,
+          uppercase: true,
+          highlight_active_word: true,
+        },
+        lang,
+      };
+    };
+
+    const renderLiveCaptionFrame = (s: AppStoreState): void => {
+      if (!videoEl) {
+        liveCaptionOverlay.hidden = true;
+        return;
+      }
+      const { enabled, style, lang } = getStyleSnapshot(s);
+      if (!enabled) {
+        liveCaptionOverlay.hidden = true;
+        return;
+      }
+      liveCaptionOverlay.dataset.position = style.position || 'bottom';
+      const isRtl = lang === 'ar' || lang === 'ur';
+      const isCjk = lang === 'ja' || lang === 'zh' || lang === 'zh-tw' || lang === 'zh-cn';
+      liveCaptionOverlay.dir = isRtl ? 'rtl' : 'ltr';
+      const t = videoEl.currentTime;
+      const ev = clipCaptionEvents.find((item) => t >= item.start && t <= item.end);
+      if (!ev || ev.words.length === 0) {
+        liveCaptionOverlay.hidden = true;
+        liveCaptionOverlay.replaceChildren();
+        return;
+      }
+      liveCaptionOverlay.hidden = false;
+      liveCaptionOverlay.replaceChildren();
+      ev.words.forEach((w, idx) => {
+        const span = document.createElement('span');
+        const txt = style.uppercase ? w.text.toUpperCase() : w.text;
+        span.textContent = idx === ev.words.length - 1 || isCjk ? txt : `${txt} `;
+        const isActive = style.highlight_active_word !== false && t >= w.start && t <= w.end;
+        span.style.color = isActive ? (style.highlight_color || '#FFD400') : (style.primary_color || '#FFFFFF');
+        liveCaptionOverlay.appendChild(span);
+      });
+    };
+
+    const ensureCaptionEvents = async (s: AppStoreState, forceReload = false): Promise<void> => {
+      const { style, lang } = getStyleSnapshot(s);
+      const cacheKey = `${state.video?.path ?? ''}:${clip.id}:${clip.start.toFixed(2)}:${clip.end.toFixed(2)}:${lang}`;
+      if (!forceReload && eventsLoadedForLang === lang && clipCaptionEvents.length > 0) {
+        renderLiveCaptionFrame(s);
+        return;
+      }
+      const memCached = !forceReload ? clipCaptionEventsCache.get(cacheKey) : undefined;
+      if (memCached) {
+        clipCaptionEvents = memCached;
+        eventsLoadedForLang = lang;
+        renderLiveCaptionFrame(s);
+        return;
+      }
+      try {
+        const res = await client.captionsEvents({
+          clip_id: clip.id,
+          t0: clip.start,
+          t1: clip.end,
+          aspect: s.settings?.export.aspect ?? '9:16 Vertical',
+          fit: s.settings?.export.fit ?? 'Crop to fill',
+          output_height: s.settings?.export.output_height ?? 0,
+          style,
+        });
+        clipCaptionEvents = res.events;
+        eventsLoadedForLang = lang;
+        clipCaptionEventsCache.set(cacheKey, res.events);
+        renderLiveCaptionFrame(store.getState());
+      } catch {
+        // Ignore transient caption event fetch errors
+      }
+    };
+
+    screenSyncFns.add((nextState, reloadEvents) => {
+      const updatedClip = nextState.clips.find((c) => c.id === clip.id);
+      if (updatedClip) {
+        const { lead: nextLead, accent: nextAccent } = splitHookWords(updatedClip);
+        hookEl.replaceChildren(buildHookMarkup(nextLead, nextAccent, 'clip-card__hook-accent'));
+      }
+      if (reloadEvents) {
+        clipCaptionEvents = [];
+        eventsLoadedForLang = null;
+        if (videoEl) {
+          void ensureCaptionEvents(nextState, true);
+        } else {
+          renderLiveCaptionFrame(nextState);
+        }
+      } else {
+        renderLiveCaptionFrame(nextState);
+      }
+    });
+
     const mountVideo = (mediaPath: string): HTMLVideoElement => {
       if (videoEl) return videoEl;
       const v = document.createElement('video');
@@ -493,6 +631,7 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
         if (v.duration > 0 && Number.isFinite(v.duration)) {
           scrubber.value = String((v.currentTime / v.duration) * 100);
         }
+        renderLiveCaptionFrame(store.getState());
       });
       v.addEventListener('ended', () => {
         syncPlayerUi();
@@ -512,10 +651,12 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
         activePreviewCloseFn = closePreview;
         thumbOverlay.hidden = true;
         controlsBar.hidden = false;
+        void ensureCaptionEvents(store.getState());
         syncPlayerUi();
       });
       thumbWrap.prepend(v);
       videoEl = v;
+      void ensureCaptionEvents(store.getState());
       return v;
     };
 
@@ -545,7 +686,11 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
       const srcVideo = store.getState().video;
       if (!srcVideo) return;
       isLoadingPreview = true;
-      syncPlayerUi();
+      const loaderTimer = window.setTimeout(() => {
+        if (isLoadingPreview) {
+          syncPlayerUi();
+        }
+      }, 120);
       try {
         const res = await client.previewClip(srcVideo.path, clip.start, clip.end, 480);
         clipPreviewCache.set(previewKey, res.path);
@@ -555,6 +700,7 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
         const msg = err instanceof Error ? err.message : String(err);
         toasts.show(`Preview unavailable: ${msg}`, 'warn');
       } finally {
+        window.clearTimeout(loaderTimer);
         isLoadingPreview = false;
         syncPlayerUi();
       }
@@ -588,7 +734,7 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
       }
     });
 
-    thumbWrap.append(playBtn, loaderEl, closePreviewBtn, controlsBar);
+    thumbWrap.append(liveCaptionOverlay, playBtn, loaderEl, closePreviewBtn, controlsBar);
 
     // Right column: duration, badge, checkbox, Trim
     const meta = document.createElement('div');
@@ -667,6 +813,34 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
 
     grid.appendChild(card);
   });
+
+  if (filteredClips.length > visibleClips.length) {
+    const remaining = filteredClips.length - visibleClips.length;
+    const pagerRow = document.createElement('div');
+    pagerRow.style.display = 'flex';
+    pagerRow.style.justifyContent = 'center';
+    pagerRow.style.gap = '10px';
+    pagerRow.style.marginTop = '12px';
+
+    const moreBtn = createButton({
+      label: `Show more (${Math.min(CLIPS_PAGE_SIZE, remaining)} of ${remaining} remaining)`,
+      variant: 'ghost',
+      onClick: () => {
+        clipVisibleLimit += CLIPS_PAGE_SIZE;
+        renderExportScreen(container, store.getState(), toasts);
+      },
+    });
+    const allBtn = createButton({
+      label: `Show all (${filteredClips.length})`,
+      variant: 'ghost',
+      onClick: () => {
+        clipVisibleLimit = filteredClips.length;
+        renderExportScreen(container, store.getState(), toasts);
+      },
+    });
+    pagerRow.append(moreBtn.el, allBtn.el);
+    grid.appendChild(pagerRow);
+  }
 
   if (clips.length === 0) {
     const emptyState = document.createElement('div');

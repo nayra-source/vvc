@@ -135,6 +135,7 @@ class AnalysisResult:
     language_hint: str | None
     pipeline_version: int
     created_at: float
+    translations: dict[str, Transcript] = field(default_factory=dict)
 
 
 @dataclass
@@ -184,13 +185,16 @@ class CaptionStyle:
 
 @dataclass
 class AnalysisSettings:
-    min_duration: float = 30.0
-    max_duration: float = 50.0
+    min_duration: float = 15.0
+    max_duration: float = 60.0
     top_n: int = 5
     min_score: int = 0
     whisper_model: str = "base"
     device: str = "auto"  # "auto"|"cpu"|"cuda"
-    language: str | None = "en"  # "en" default; None = auto-detect
+    language: str | None = None  # None = auto-detect spoken language
+    hindi_caption_style: str = "hinglish"  # "hinglish"|"devanagari"
+    chinese_script: str = "simplified"  # "simplified"|"traditional"
+    auto_model_for_language: bool = True  # Step up from 'base' to 'small' for weak/non-English languages
     use_llm: bool = False
     ollama_model: str = "qwen2.5:3b"
     ollama_url: str = "http://localhost:11434"
