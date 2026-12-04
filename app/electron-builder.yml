@@ -2,6 +2,7 @@ appId: com.aryan.vvc
 productName: Viral Video Clipper
 executableName: vvc
 asar: true
+compression: maximum
 afterPack: ./scripts/afterPack.cjs
 afterSign: ./scripts/afterSign.cjs
 directories:
@@ -19,6 +20,10 @@ files:
 extraResources:
   - from: ../assets/face_detection_yunet_2023mar.onnx
     to: assets/face_detection_yunet_2023mar.onnx
+  - from: ../assets/fonts
+    to: assets/fonts
+    filter:
+      - "**/*"
   - from: ../build/models
     to: models
     filter:

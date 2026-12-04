@@ -163,6 +163,10 @@ def main() -> int:
             f"bin/{PLATFORM_BIN_DIR}/ffprobe{exe_ext}",
             f"bin/{PLATFORM_BIN_DIR}/deno{exe_ext}",
             "assets/face_detection_yunet_2023mar.onnx",
+            "assets/fonts/NotoSans-Bold.ttf",
+            "assets/fonts/NotoSansDevanagari-Bold.ttf",
+            "assets/fonts/NotoSansArabic-Bold.ttf",
+            "assets/fonts/OFL.txt",
             "models/base/model.bin",
             "THIRD_PARTY_NOTICES.txt",
             "LICENSE.txt",
@@ -180,6 +184,20 @@ def main() -> int:
             print(f"PyInstaller:   bytecode archive present (extractable via pyinstxtractor)")
     else:
         print(f"App bundle:    not found at {app_dir} (skipped)")
+
+    max_artifact_bytes = int(1.9 * 1024 * 1024 * 1024)
+    release_dir = ROOT / "app" / "release"
+    if release_dir.is_dir():
+        for art in sorted(release_dir.iterdir()):
+            if art.is_file() and art.suffix.lower() in (".dmg", ".zip", ".exe", ".appimage"):
+                sz = art.stat().st_size
+                gb = sz / (1024 * 1024 * 1024)
+                mb = sz / (1024 * 1024)
+                print(f"Release artifact: {art.name} ({mb:.1f} MB / {gb:.2f} GB)")
+                if sz >= max_artifact_bytes:
+                    all_issues.append(
+                        f"Release artifact '{art.name}' is {gb:.2f} GB (>= 1.90 GB limit; GitHub Releases hard cap is 2.00 GB)"
+                    )
 
     if all_issues:
         print("\nISSUES FOUND:")

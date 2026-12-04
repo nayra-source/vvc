@@ -117,6 +117,19 @@ def _prepare_clean_venv(build_py: Path, reuse: bool) -> Path:
             [str(py), "-m", "pip", "install", "--upgrade", "pip", "pyinstaller"],
             check=True,
         )
+        if sys.platform != "darwin":
+            subprocess.run(
+                [
+                    str(py),
+                    "-m",
+                    "pip",
+                    "install",
+                    "--index-url",
+                    "https://download.pytorch.org/whl/cpu",
+                    "torch>=2.1.0,<3",
+                ],
+                check=True,
+            )
         subprocess.run(
             [str(py), "-m", "pip", "install", "-r", str(REQ_FILE)],
             check=True,
@@ -150,6 +163,8 @@ def _verify_bundle(bundle_dir: Path) -> None:
         low = rel.lower()
         if "tkinter" in low or "_tkinter" in low:
             violations.append(f"tkinter present: {rel}")
+        if "/nvidia/" in f"/{low}" or low.startswith("nvidia/") or "/triton/" in f"/{low}" or low.startswith("triton/"):
+            violations.append(f"CUDA/triton wheel bloat present: {rel}")
         if "/tests/" in f"/{low}" or low.startswith("tests/"):
             violations.append(f"test module/data present: {rel}")
         if p.suffix == ".py" and (

@@ -92,6 +92,10 @@ vvc_assets = ROOT / "vvc" / "assets"
 if vvc_assets.is_dir():
     datas.append((str(vvc_assets), "vvc/assets"))
 
+fonts_assets = ROOT / "assets" / "fonts"
+if fonts_assets.is_dir():
+    datas.append((str(fonts_assets), "assets/fonts"))
+
 a = Analysis(
     [str(ROOT / "bridge" / "server.py")],
     pathex=[str(ROOT)],
@@ -109,6 +113,11 @@ a = Analysis(
         "matplotlib",
         "pytest",
         "IPython",
+        "jupyter",
+        "notebook",
+        "ipykernel",
+        "nvidia",
+        "triton",
         "pyright",
         "ruff",
         "vvc.gui",
