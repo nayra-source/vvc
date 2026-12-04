@@ -12,9 +12,10 @@ import {
   flushAnalyzeCaptionSettings,
   renderAnalyzeScreen,
   syncAnalyzeCaptionConfig,
+  updateAnalyzeOllamaBanner,
   updateAnalyzeProgress,
 } from './screens/analyzeScreen';
-import { renderExportScreen } from './screens/exportScreen';
+import { renderExportScreen, syncExportCaptions } from './screens/exportScreen';
 import { sanitizeFileStemClient } from './screens/sourceDownload';
 import { probeAndLoadVideo, renderSourceScreen } from './screens/sourceScreen';
 import { store, type AppStoreState } from './state/store';
@@ -111,6 +112,8 @@ async function bootstrap(): Promise<void> {
   let lastDlUrl = '';
   let lastAssetStatus: string = 'idle';
   let lastAssetError: string | null = null;
+  let lastOllamaStatus: string = 'untested';
+  let lastOllamaModel: string | null = null;
 
   const render = (state: AppStoreState): void => {
     const currentStep = workspaceToStep(state.workspace);
@@ -150,6 +153,39 @@ async function bootstrap(): Promise<void> {
       return;
     }
 
+    // Keep Export-tab clip players mounted in-place while changing caption style or language
+    const clipsStructurallySame =
+      lastClipsRef !== null &&
+      state.clips.length === lastClipsRef.length &&
+      state.clips.every((c, i) => {
+        const prev = lastClipsRef![i];
+        return (
+          prev !== undefined &&
+          c.id === prev.id &&
+          c.start === prev.start &&
+          c.end === prev.end &&
+          c.approved === prev.approved &&
+          c.rank === prev.rank
+        );
+      });
+
+    const inExportCaptionOnlyUpdate =
+      state.workspace === 'export' &&
+      lastWorkspace === 'export' &&
+      state.video !== null &&
+      state.video.path === lastVideoPath &&
+      activeKind === null &&
+      lastActiveKind === null &&
+      state.results === lastResultsRef &&
+      clipsStructurallySame &&
+      (settingsJson !== lastSettingsJson || state.clips !== lastClipsRef);
+
+    if (inExportCaptionOnlyUpdate && syncExportCaptions(mainHost, state, state.clips !== lastClipsRef)) {
+      lastSettingsJson = settingsJson;
+      lastClipsRef = state.clips;
+      return;
+    }
+
     const needsFullRender =
       state.workspace !== lastWorkspace ||
       (state.video?.path ?? null) !== lastVideoPath ||
@@ -166,12 +202,7 @@ async function bootstrap(): Promise<void> {
 
     if (!needsFullRender && state.workspace === 'source' && state.assetProvisioning.status === 'running') {
       const msgEl = mainHost.querySelector<HTMLElement>('[data-testid="asset-provisioning-msg"]');
-      const fillEl = mainHost.querySelector<HTMLElement>('[data-testid="asset-provisioning-fill"]');
-      const pctEl = mainHost.querySelector<HTMLElement>('[data-testid="asset-provisioning-pct"]');
-      const pct = Math.max(4, Math.round(state.assetProvisioning.fraction * 100));
-      if (msgEl) msgEl.textContent = state.assetProvisioning.message || 'Getting things ready…';
-      if (fillEl) fillEl.style.width = `${pct}%`;
-      if (pctEl) pctEl.textContent = `${pct}%`;
+      if (msgEl) msgEl.textContent = state.assetProvisioning.message || 'Starting first-time setup…';
       return;
     }
 
@@ -190,6 +221,12 @@ async function bootstrap(): Promise<void> {
       return;
     }
 
+    if (state.workspace === 'analyze' && (state.ollamaStatus !== lastOllamaStatus || state.ollamaModel !== lastOllamaModel)) {
+      lastOllamaStatus = state.ollamaStatus;
+      lastOllamaModel = state.ollamaModel;
+      updateAnalyzeOllamaBanner(mainHost, state);
+    }
+
     if (!needsFullRender) return;
 
     if (state.workspace !== lastWorkspace) {
@@ -197,6 +234,18 @@ async function bootstrap(): Promise<void> {
         void flushAnalyzeCaptionSettings();
       }
       releaseMediaElements(mainHost);
+      if (state.workspace === 'analyze') {
+        void client.ollamaStatus()
+          .then((st) => {
+            store.update({
+              ollamaStatus: st.connected ? 'ok' : 'offline',
+              ollamaModel: st.model,
+            });
+          })
+          .catch(() => {
+            store.update({ ollamaStatus: 'offline', ollamaModel: null });
+          });
+      }
     }
 
     lastWorkspace = state.workspace;
@@ -311,12 +360,19 @@ async function bootstrap(): Promise<void> {
   api.onInitData((raw) => {
     if (isAppInitResult(raw)) {
       store.applyInit(raw);
-      if (!raw.tools_ok || raw.assets_ready === false) {
+      const curState = store.getState();
+      const hasActiveWork = curState.video !== null || curState.analysis !== null || curState.clips.length > 0;
+      if (
+        (!raw.tools_ok || raw.assets_ready === false) &&
+        curState.assetProvisioning.status !== 'ready' &&
+        curState.assetProvisioning.status !== 'completed' &&
+        !hasActiveWork
+      ) {
         store.update({
           assetProvisioning: {
             status: 'running',
-            fraction: 0.05,
-            message: 'Getting things ready…',
+            fraction: 0,
+            message: 'Starting first-time setup…',
             error: null,
           },
         });
@@ -362,18 +418,41 @@ async function bootstrap(): Promise<void> {
         store.updateDownload({ progress: raw.payload as DownloadProgressPayload });
       } else if (raw.name === 'error_detail' && isDownloadUserError(raw.payload)) {
         store.updateDownload({ error: raw.payload });
+      } else if (raw.name === 'ollama_status' && raw.payload && typeof raw.payload === 'object') {
+        const p = raw.payload as { connected?: unknown; model?: unknown };
+        const connected = Boolean(p.connected);
+        const model = typeof p.model === 'string' && p.model.trim() ? p.model.trim() : null;
+        store.update({ ollamaStatus: connected ? 'ok' : 'offline', ollamaModel: model });
+      } else if (raw.name === 'translation_status' && raw.payload && typeof raw.payload === 'object') {
+        const p = raw.payload as { engine?: unknown; reason?: unknown };
+        if (p.engine === 'none') {
+          const reason = typeof p.reason === 'string' ? p.reason : 'nllb_not_installed';
+          const msgMap: Record<string, string> = {
+            ollama_offline: 'Ollama is offline — keeping original-language captions.',
+            nllb_not_installed: 'Translation model not installed — keeping original-language captions.',
+            unsupported_language: 'Selected caption language is unsupported for offline translation — keeping original-language captions.',
+            translation_failed: 'Offline translation failed — keeping original-language captions.',
+          };
+          toasts.show(msgMap[reason] ?? 'Translation unavailable — keeping original-language captions.', 'info', 6000);
+        }
       } else if (raw.name === 'asset_warning' && raw.payload && typeof raw.payload === 'object') {
         const w = raw.payload as { message?: unknown };
         if (typeof w.message === 'string' && w.message) {
           toasts.show(w.message, 'info', 6000);
         }
+      } else if (raw.name === 'script_guard_notice' && raw.payload && typeof raw.payload === 'object') {
+        const n = raw.payload as { message?: unknown };
+        if (typeof n.message === 'string' && n.message) {
+          toasts.show(n.message, 'info', 6000);
+        }
       }
     } else if (raw.type === 'progress') {
-      if (raw.kind === 'assets' || raw.stage === 'assets') {
+      if (raw.kind === 'assets') {
+        const prevFrac = store.getState().assetProvisioning.fraction;
         store.update({
           assetProvisioning: {
             status: 'running',
-            fraction: raw.fraction,
+            fraction: Math.max(prevFrac, raw.fraction),
             message: raw.message || 'Getting things ready…',
             error: null,
           },
@@ -462,7 +541,12 @@ async function bootstrap(): Promise<void> {
           toolsOk: true,
           toolsError: null,
           statusMessage: 'Ready',
-          assetProvisioning: { status: 'ready', fraction: 1, message: 'All components ready', error: null },
+          assetProvisioning: {
+            status: 'completed',
+            fraction: 1,
+            message: 'Everything is ready',
+            error: null,
+          },
         });
       } else {
         store.update({ activeTask: null, statusMessage: 'Ready' });
@@ -531,7 +615,7 @@ async function bootstrap(): Promise<void> {
   window.setTimeout(() => {
     splash.classList.add('is-hiding');
     window.setTimeout(() => splash.remove(), 300);
-  }, 3750);
+  }, 1150);
 }
 
 void bootstrap();

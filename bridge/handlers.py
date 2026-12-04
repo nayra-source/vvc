@@ -51,7 +51,14 @@ from bridge.download_handlers import (
     handle_download_thumb,
 )
 from bridge.frozen import bundled_ffmpeg_info
-from bridge.model_handlers import handle_models_ensure, handle_models_status
+from bridge.model_handlers import (
+    handle_models_ensure,
+    handle_models_status,
+    handle_nllb_download,
+    handle_nllb_status,
+    handle_requirements_check,
+    handle_requirements_ensure,
+)
 from bridge.serialize import (
     deserialize_app_settings,
     serialize_app_dirs,
@@ -81,6 +88,7 @@ from bridge.task_handlers import (
     handle_export_preflight,
     handle_export_start,
     handle_frame_get,
+    handle_ollama_status,
     handle_ollama_test,
     handle_preview_clip,
     handle_preview_play_external,
@@ -214,6 +222,7 @@ def handle_app_init(ctx: BridgeContext, _params: dict[str, Any]) -> dict[str, An
 
     import os
     from bridge.model_handlers import is_model_cached
+    from vvc.languages import get_ui_language_catalog
 
     whisper_model = ctx.settings.analysis.whisper_model or "base"
     skip_setup = os.environ.get("VVC_SKIP_ASSET_SETUP") == "1"
@@ -244,6 +253,7 @@ def handle_app_init(ctx: BridgeContext, _params: dict[str, Any]) -> dict[str, An
             "quality_levels": list(QUALITY_LEVELS),
             "resolution_presets": [{"label": lbl, "height": h} for lbl, h in RESOLUTION_PRESETS],
             "mode_hints": dict(MODE_HINTS),
+            "languages": get_ui_language_catalog(),
         },
     }
 
@@ -309,6 +319,7 @@ HANDLERS: dict[str, Callable[[BridgeContext, dict[str, Any]], Any]] = {
     "cache.clear": handle_cache_clear,
     "cache.delete_video": handle_cache_delete_video,
     "ollama.test": handle_ollama_test,
+    "ollama.status": handle_ollama_status,
     "thumbs.get": handle_thumbs_get,
     "frame.get": handle_frame_get,
     "clips.update": handle_clips_update,
@@ -342,6 +353,10 @@ HANDLERS: dict[str, Callable[[BridgeContext, dict[str, Any]], Any]] = {
     "report.open": handle_report_open,
     "models.status": handle_models_status,
     "models.ensure": handle_models_ensure,
+    "requirements.check": handle_requirements_check,
+    "requirements.ensure": handle_requirements_ensure,
+    "nllb.status": handle_nllb_status,
+    "nllb.download": handle_nllb_download,
     "assets.ensure": handle_assets_ensure,
     "debug.active_procs": handle_debug_active_procs,
     "debug.inject_fixture": handle_debug_inject_fixture,

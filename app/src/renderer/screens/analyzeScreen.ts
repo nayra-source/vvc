@@ -1,7 +1,7 @@
 import { client, toMediaUrl } from '../api/client';
 import type { CaptionStyle } from '../api/types';
 import { store, type AppStoreState } from '../state/store';
-import { createButton, createCard, createProgressBar, createProgressRing, openConfirmModal, type ProgressBarHandle, type ProgressRingHandle, type ToastManager } from '../ui';
+import { createButton, createCard, createProgressBar, createProgressRing, openConfirmModal, openSetupDownloadModal, type ProgressBarHandle, type ProgressRingHandle, type ToastManager } from '../ui';
 import { OrganicProgressEngine, type ProgressSnapshot } from '../utils/progressEngine';
 
 let activeRing: ProgressRingHandle | null = null;
@@ -94,6 +94,58 @@ function renderChecklistItems(pill: HTMLElement, statuses: [StepStatus, StepStat
   });
 }
 
+export function updateAnalyzeOllamaBanner(container: HTMLElement, state: AppStoreState): void {
+  const banner = container.querySelector<HTMLElement>('[data-testid="ollama-status-banner"]');
+  if (!banner) return;
+  applyOllamaBannerContent(banner, state);
+}
+
+function applyOllamaBannerContent(banner: HTMLElement, state: AppStoreState): void {
+  banner.classList.remove(
+    'creating-ollama-banner--ok',
+    'creating-ollama-banner--offline',
+    'creating-ollama-banner--checking',
+  );
+  const dot = document.createElement('span');
+  dot.className = 'creating-ollama-banner__dot';
+  dot.setAttribute('aria-hidden', 'true');
+
+  const body = document.createElement('div');
+  body.className = 'creating-ollama-banner__body';
+
+  const label = document.createElement('span');
+  label.className = 'creating-ollama-banner__label';
+
+  if (state.ollamaStatus === 'ok') {
+    banner.classList.add('creating-ollama-banner--ok');
+    label.textContent = state.ollamaModel ? `Ollama is connected (${state.ollamaModel})` : 'Ollama is connected';
+    body.appendChild(label);
+  } else if (state.ollamaStatus === 'offline') {
+    banner.classList.add('creating-ollama-banner--offline');
+    label.textContent = 'Ollama is not connected';
+    const note = document.createElement('span');
+    note.className = 'creating-ollama-banner__note';
+    note.textContent = 'Using standard mode · Start Ollama for local AI enhancement';
+    body.append(label, note);
+  } else {
+    banner.classList.add('creating-ollama-banner--checking');
+    label.textContent = 'Checking Ollama…';
+    body.appendChild(label);
+  }
+
+  banner.replaceChildren(dot, body);
+}
+
+function createOllamaStatusBanner(state: AppStoreState): HTMLElement {
+  const banner = document.createElement('div');
+  banner.className = 'creating-ollama-banner';
+  banner.dataset.testid = 'ollama-status-banner';
+  banner.setAttribute('role', 'status');
+  banner.setAttribute('aria-live', 'polite');
+  applyOllamaBannerContent(banner, state);
+  return banner;
+}
+
 export function updateAnalyzeProgress(_container: HTMLElement, state: AppStoreState): void {
   const task = state.activeTask;
   if (!task || task.kind !== 'analyze') {
@@ -155,51 +207,42 @@ const CAPTION_PRESETS: ReadonlyArray<{
     { id: 'none', label: 'No Captions', captions: false, primary: '#FFFFFF', highlight: '#FFD400', position: 'bottom' },
   ];
 
-const CAPTION_LANGUAGES: ReadonlyArray<{ value: string; label: string }> = [
-  { value: 'en', label: 'English' },
-  { value: 'auto', label: 'Auto-detect' },
-  { value: 'es', label: 'Spanish' },
-  { value: 'fr', label: 'French' },
-  { value: 'de', label: 'German' },
-  { value: 'pt', label: 'Portuguese' },
-  { value: 'it', label: 'Italian' },
-  { value: 'hi', label: 'Hindi' },
-  { value: 'ja', label: 'Japanese' },
-  { value: 'ko', label: 'Korean' },
-  { value: 'zh', label: 'Chinese' },
-  { value: 'ar', label: 'Arabic' },
-  { value: 'ru', label: 'Russian' },
+const FALLBACK_LANGUAGES: ReadonlyArray<{ id: string; label: string; rtl: boolean; cjk: boolean; preview_words: string[] }> = [
+  { id: 'en', label: 'English', rtl: false, cjk: false, preview_words: ['WAIT', 'UNTIL', 'YOU', 'SEE', 'THIS'] },
+  { id: 'auto', label: 'Auto-detect', rtl: false, cjk: false, preview_words: ['WAIT', 'UNTIL', 'YOU', 'SEE', 'THIS'] },
+  { id: 'es', label: 'Spanish', rtl: false, cjk: false, preview_words: ['ESPERA', 'HASTA', 'VER', 'ESTO'] },
+  { id: 'fr', label: 'French', rtl: false, cjk: false, preview_words: ['ATTENDS', 'DE', 'VOIR', 'ÇA'] },
+  { id: 'de', label: 'German', rtl: false, cjk: false, preview_words: ['WARTE', 'BIS', 'DU', 'DAS', 'SIEHST'] },
+  { id: 'pt', label: 'Portuguese', rtl: false, cjk: false, preview_words: ['ESPERE', 'ATÉ', 'VER', 'ISSO'] },
+  { id: 'it', label: 'Italian', rtl: false, cjk: false, preview_words: ['ASPETTA', 'DI', 'VEDERE', 'QUESTO'] },
+  { id: 'tr', label: 'Turkish', rtl: false, cjk: false, preview_words: ['BUNU', 'GÖRENE', 'KADAR', 'BEKLE'] },
+  { id: 'hi-latn', label: 'Hinglish (Roman)', rtl: false, cjk: false, preview_words: ['RUKO', 'ZARA', 'YEH', 'DEKHO'] },
+  { id: 'hi-deva', label: 'Hindi (Devanagari)', rtl: false, cjk: false, preview_words: ['रुको', 'ज़रा', 'यह', 'देखो'] },
+  { id: 'ur', label: 'Urdu', rtl: true, cjk: false, preview_words: ['ذرا', 'رکو', 'یہ', 'دیکھو'] },
+  { id: 'ja', label: 'Japanese', rtl: false, cjk: true, preview_words: ['これ', 'を', '見て', 'みて'] },
+  { id: 'ko', label: 'Korean', rtl: false, cjk: false, preview_words: ['이걸', '꼭', '보세요'] },
+  { id: 'zh', label: 'Chinese (Simplified)', rtl: false, cjk: true, preview_words: ['等等', '你看', '这个'] },
+  { id: 'ar', label: 'Arabic', rtl: true, cjk: false, preview_words: ['انتظر', 'حتى', 'ترى', 'هذا'] },
+  { id: 'ru', label: 'Russian', rtl: false, cjk: false, preview_words: ['ПОДОЖДИ', 'ПОКА', 'УВИДИШЬ', 'ЭТО'] },
 ];
 
-const DEFAULT_PREVIEW_WORDS: readonly string[] = ['WAIT', 'UNTIL', 'YOU', 'SEE', 'THIS'];
-
-const PREVIEW_WORDS_BY_LANG: Record<string, readonly string[]> = {
-  en: DEFAULT_PREVIEW_WORDS,
-  auto: DEFAULT_PREVIEW_WORDS,
-  es: ['ESPERA', 'HASTA', 'VER', 'ESTO'],
-  fr: ['ATTENDS', 'DE', 'VOIR', 'ÇA'],
-  de: ['WARTE', 'BIS', 'DU', 'DAS', 'SIEHST'],
-  pt: ['ESPERE', 'ATÉ', 'VER', 'ISSO'],
-  it: ['ASPETTA', 'DI', 'VEDERE', 'QUESTO'],
-  hi: ['रुको', 'ज़रा', 'यह', 'देखो'],
-  ja: ['これ', 'を', '見て', 'みて'],
-  ko: ['이걸', '꼭', '보세요'],
-  zh: ['等等', '你看', '这个'],
-  ar: ['انتظر', 'حتى', 'ترى', 'هذا'],
-  ru: ['ПОДОЖДИ', 'ПОКА', 'УВИДИШЬ', 'ЭТО'],
-};
-
-function getPreviewWords(langCode: string): readonly string[] {
-  return PREVIEW_WORDS_BY_LANG[langCode] ?? DEFAULT_PREVIEW_WORDS;
+function getLanguageList(state: AppStoreState): ReadonlyArray<{ id: string; label: string; rtl: boolean; cjk: boolean; preview_words: readonly string[] }> {
+  const catLangs = state.catalog?.languages;
+  if (catLangs && catLangs.length > 0) {
+    return catLangs;
+  }
+  return FALLBACK_LANGUAGES;
 }
 
 function normalizeLangForStore(value: string): string | null {
   return value === 'auto' ? null : value;
 }
 
-function normalizeLangForSelect(value: string | null | undefined): string {
-  if (value === null) return 'auto';
-  if (!value) return 'en';
+function normalizeLangForSelect(value: string | null | undefined, hindiStyle?: string | null): string {
+  if (!value) return 'auto';
+  if (value === 'hi') {
+    return hindiStyle === 'devanagari' ? 'hi-deva' : 'hi-latn';
+  }
   return value;
 }
 
@@ -325,7 +368,8 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
     activePill.className = 'checklist-pill';
     renderChecklistItems(activePill, getChecklistStates(state, realPct));
 
-    rightCol.append(activeRing.el, title, subtitle, activeBar.el, etaLine, activePill);
+    const ollamaBanner = createOllamaStatusBanner(state);
+    rightCol.append(activeRing.el, title, subtitle, ollamaBanner, activeBar.el, etaLine, activePill);
     card.append(thumbWrap, rightCol);
 
     const footnote = document.createElement('p');
@@ -482,7 +526,10 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
     let position = curSettings?.export.caption_style.position || 'bottom';
     let primaryColor = curSettings?.export.caption_style.primary_color || '#FFFFFF';
     let highlightColor = curSettings?.export.caption_style.highlight_color || '#FFD400';
-    let selectedLang = normalizeLangForSelect(curSettings?.analysis.language);
+    let selectedLang = normalizeLangForSelect(curSettings?.analysis.language, curSettings?.analysis.hindi_caption_style);
+    const langCatalog = getLanguageList(state);
+    let minDuration = Math.max(5, Math.min(599, curSettings?.analysis.min_duration ?? 15));
+    let maxDuration = Math.max(minDuration + 1, Math.min(600, curSettings?.analysis.max_duration ?? 60));
 
     // Replace static thumbnail image with a tall 9:16 live video + caption preview
     card.classList.add('creating-card--config');
@@ -498,6 +545,8 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
     previewVideo.muted = true;
     previewVideo.playsInline = true;
     previewVideo.controls = true;
+    previewVideo.disablePictureInPicture = true;
+    previewVideo.setAttribute('controlsList', 'nofullscreen nodownload noplaybackrate noremoteplayback');
     previewVideo.preload = 'metadata';
 
     const captionOverlay = document.createElement('div');
@@ -523,11 +572,15 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
     const rebuildPreviewWordsIfNeeded = (): void => {
       if (renderedLang === selectedLang && wordSpans.length > 0) return;
       renderedLang = selectedLang;
-      const words = getPreviewWords(selectedLang);
+      const spec = langCatalog.find((item) => item.id === selectedLang);
+      const isRtl = spec?.rtl ?? (selectedLang === 'ar' || selectedLang === 'ur');
+      const isCjk = spec?.cjk ?? (selectedLang === 'ja' || selectedLang === 'zh');
+      captionLine.dir = isRtl ? 'rtl' : 'ltr';
+      const words = spec?.preview_words ?? ['WAIT', 'UNTIL', 'YOU', 'SEE', 'THIS'];
       captionLine.replaceChildren();
       wordSpans = words.map((word, idx) => {
         const span = document.createElement('span');
-        span.textContent = idx === words.length - 1 ? word : `${word} `;
+        span.textContent = idx === words.length - 1 || isCjk ? word : `${word} `;
         captionLine.appendChild(span);
         return span;
       });
@@ -575,6 +628,11 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
       next.export.captions = captionsEnabled;
       next.export.caption_style = nextStyle;
       next.analysis.language = normalizeLangForStore(selectedLang);
+      next.analysis.hindi_caption_style = selectedLang === 'hi-deva' ? 'devanagari' : 'hinglish';
+      if (minDuration >= 5 && maxDuration <= 600 && minDuration < maxDuration) {
+        next.analysis.min_duration = minDuration;
+        next.analysis.max_duration = maxDuration;
+      }
       return next;
     };
 
@@ -615,6 +673,8 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
     subtitle.className = 'creating-caption-config__subtitle';
     subtitle.textContent = 'Preview how captions will appear on your clips before analyzing.';
 
+    const ollamaBanner = createOllamaStatusBanner(state);
+
     const presetRow = document.createElement('div');
     presetRow.className = 'creating-preset-row';
     const presetButtons: HTMLButtonElement[] = [];
@@ -623,6 +683,44 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
     const langSelect = document.createElement('select');
     const textInput = document.createElement('input');
     const hiInput = document.createElement('input');
+    const minDurInput = document.createElement('input');
+    const maxDurInput = document.createElement('input');
+    const durErrorEl = document.createElement('p');
+    durErrorEl.className = 'creating-duration-error';
+    durErrorEl.style.color = 'var(--danger, #e5614a)';
+    durErrorEl.style.fontSize = '12px';
+    durErrorEl.style.margin = '4px 0 0';
+    durErrorEl.hidden = true;
+
+    const validateDurations = (): boolean => {
+      const mn = Number(minDurInput.value);
+      const mx = Number(maxDurInput.value);
+      if (!Number.isFinite(mn) || !Number.isFinite(mx)) {
+        durErrorEl.textContent = 'Enter valid numbers for min and max duration.';
+        durErrorEl.hidden = false;
+        return false;
+      }
+      if (mn < 5) {
+        durErrorEl.textContent = 'Minimum duration must be at least 5 seconds.';
+        durErrorEl.hidden = false;
+        return false;
+      }
+      if (mx > 600) {
+        durErrorEl.textContent = 'Maximum duration cannot exceed 600 seconds.';
+        durErrorEl.hidden = false;
+        return false;
+      }
+      if (mn >= mx) {
+        durErrorEl.textContent = 'Minimum duration must be less than maximum duration.';
+        durErrorEl.hidden = false;
+        return false;
+      }
+      minDuration = mn;
+      maxDuration = mx;
+      durErrorEl.textContent = '';
+      durErrorEl.hidden = true;
+      return true;
+    };
 
     const syncControlStates = (): void => {
       posSelect.disabled = !captionsEnabled;
@@ -650,7 +748,7 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
       position = s.export.caption_style.position || 'bottom';
       primaryColor = s.export.caption_style.primary_color || '#FFFFFF';
       highlightColor = s.export.caption_style.highlight_color || '#FFD400';
-      selectedLang = normalizeLangForSelect(s.analysis.language);
+      selectedLang = normalizeLangForSelect(s.analysis.language, s.analysis.hindi_caption_style);
 
       if (document.activeElement !== posSelect) posSelect.value = position;
       if (document.activeElement !== langSelect) langSelect.value = selectedLang;
@@ -725,11 +823,11 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
     langLabel.textContent = 'Language';
     langSelect.id = 'creating-cap-language';
     langSelect.className = 'vvc-select';
-    CAPTION_LANGUAGES.forEach((opt) => {
+    langCatalog.forEach((opt) => {
       const o = document.createElement('option');
-      o.value = opt.value;
+      o.value = opt.id;
       o.textContent = opt.label;
-      o.selected = opt.value === selectedLang;
+      o.selected = opt.id === selectedLang;
       langSelect.appendChild(o);
     });
     langSelect.addEventListener('change', () => {
@@ -791,12 +889,122 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
 
     controlsGrid.append(posField, langField, textField, hiField);
 
+    // Clip duration presets & custom min/max (seconds)
+    const durSection = document.createElement('div');
+    durSection.className = 'creating-duration-section';
+    durSection.style.marginTop = '12px';
+
+    const durHeaderRow = document.createElement('div');
+    durHeaderRow.style.display = 'flex';
+    durHeaderRow.style.alignItems = 'center';
+    durHeaderRow.style.justifyContent = 'space-between';
+    durHeaderRow.style.gap = '8px';
+    durHeaderRow.style.marginBottom = '6px';
+
+    const durLabel = document.createElement('span');
+    durLabel.className = 'vvc-field__label';
+    durLabel.textContent = 'Clip duration (seconds)';
+
+    const durPresetRow = document.createElement('div');
+    durPresetRow.style.display = 'flex';
+    durPresetRow.style.gap = '6px';
+    const durPresetBtns: HTMLButtonElement[] = [];
+    const syncDurPresets = (): void => {
+      durPresetBtns.forEach((b) => {
+        const pMin = Number(b.dataset.min);
+        const pMax = Number(b.dataset.max);
+        const active = Math.abs(minDuration - pMin) < 0.1 && Math.abs(maxDuration - pMax) < 0.1;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-pressed', String(active));
+      });
+    };
+    [
+      { label: 'Shorts (15–60s)', min: 15, max: 60 },
+      { label: '60–90s', min: 60, max: 90 },
+      { label: '90–180s', min: 90, max: 180 },
+    ].forEach((p) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'creating-preset-chip';
+      b.textContent = p.label;
+      b.dataset.min = String(p.min);
+      b.dataset.max = String(p.max);
+      b.addEventListener('click', () => {
+        minDurInput.value = String(p.min);
+        maxDurInput.value = String(p.max);
+        if (validateDurations()) {
+          syncDurPresets();
+          analyzeBtn.setDisabled(store.getState().activeTask !== null);
+          void persistCaptionSettingsNow();
+        }
+      });
+      durPresetBtns.push(b);
+      durPresetRow.appendChild(b);
+    });
+    durHeaderRow.append(durLabel, durPresetRow);
+
+    const durInputsRow = document.createElement('div');
+    durInputsRow.style.display = 'grid';
+    durInputsRow.style.gridTemplateColumns = '1fr 1fr';
+    durInputsRow.style.gap = '10px';
+
+    const minField = document.createElement('div');
+    minField.className = 'vvc-field';
+    const minLbl = document.createElement('label');
+    minLbl.className = 'vvc-field__label';
+    minLbl.htmlFor = 'creating-min-duration';
+    minLbl.textContent = 'Min duration (s)';
+    minDurInput.id = 'creating-min-duration';
+    minDurInput.type = 'number';
+    minDurInput.min = '5';
+    minDurInput.max = '599';
+    minDurInput.step = '1';
+    minDurInput.value = String(minDuration);
+    minDurInput.className = 'vvc-input';
+    minField.append(minLbl, minDurInput);
+
+    const maxField = document.createElement('div');
+    maxField.className = 'vvc-field';
+    const maxLbl = document.createElement('label');
+    maxLbl.className = 'vvc-field__label';
+    maxLbl.htmlFor = 'creating-max-duration';
+    maxLbl.textContent = 'Max duration (s)';
+    maxDurInput.id = 'creating-max-duration';
+    maxDurInput.type = 'number';
+    maxDurInput.min = '6';
+    maxDurInput.max = '600';
+    maxDurInput.step = '1';
+    maxDurInput.value = String(maxDuration);
+    maxDurInput.className = 'vvc-input';
+    maxField.append(maxLbl, maxDurInput);
+
+    const onDurInput = (persistNow: boolean): void => {
+      const ok = validateDurations();
+      syncDurPresets();
+      analyzeBtn.setDisabled(!ok || store.getState().activeTask !== null);
+      if (ok) {
+        if (persistNow) {
+          void persistCaptionSettingsNow();
+        } else {
+          schedulePersistCaptionSettings();
+        }
+      }
+    };
+    minDurInput.addEventListener('input', () => onDurInput(false));
+    minDurInput.addEventListener('change', () => onDurInput(true));
+    maxDurInput.addEventListener('input', () => onDurInput(false));
+    maxDurInput.addEventListener('change', () => onDurInput(true));
+
+    durInputsRow.append(minField, maxField);
+    syncDurPresets();
+    durSection.append(durHeaderRow, durInputsRow, durErrorEl);
+
     const actions = document.createElement('div');
-    actions.className = 'creating-actions-row';
+    actions.className = 'creating-actions-row creating-actions-row--split';
 
     let checkingCache = false;
     const analyzeBtn = createButton({
-      label: 'Analyze',
+      label: 'Create Clips',
       variant: 'sm',
       id: 'btn-analyze-start',
       onClick: () => {
@@ -815,17 +1023,36 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
             if (store.getState().video?.path !== videoPath || store.getState().activeTask !== null) {
               return;
             }
+            const launchWithSetupCheck = async (forceRun: boolean): Promise<void> => {
+              try {
+                const reqPlan = await client.requirementsCheck({ language: targetLang });
+                if (!reqPlan.all_ready && reqPlan.missing.length > 0) {
+                  openSetupDownloadModal({
+                    plan: reqPlan,
+                    language: targetLang,
+                    toasts,
+                    onReady: () => startAnalysisTask(videoPath, forceRun, toasts),
+                  });
+                  return;
+                }
+              } catch {
+                // If requirements check fails unexpectedly, fall back to direct analysis path
+              }
+              startAnalysisTask(videoPath, forceRun, toasts);
+            };
             if (alreadyCached) {
               openConfirmModal({
                 title: 'Video already analyzed',
                 message: 'We have already analyzed this video. Would you like to re-analyze it from scratch or cancel?',
                 confirmLabel: 'Re-analyze',
                 cancelLabel: 'Cancel',
-                onConfirm: () => startAnalysisTask(videoPath, true, toasts),
+                onConfirm: () => {
+                  void launchWithSetupCheck(true);
+                },
               });
               return;
             }
-            startAnalysisTask(videoPath, false, toasts);
+            await launchWithSetupCheck(false);
           } finally {
             checkingCache = false;
             analyzeBtn.setDisabled(store.getState().activeTask !== null);
@@ -843,11 +1070,11 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
         store.setWorkspace('source');
       },
     });
-    actions.append(analyzeBtn.el, backBtn.el);
+    actions.append(backBtn.el, analyzeBtn.el);
 
     applyPreviewColors();
     syncControlStates();
-    configCol.append(title, subtitle, presetRow, controlsGrid, actions);
+    configCol.append(title, subtitle, ollamaBanner, presetRow, controlsGrid, durSection, actions);
     card.append(previewCol, configCol);
     screen.append(card);
     container.replaceChildren(screen);

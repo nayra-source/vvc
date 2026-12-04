@@ -127,6 +127,9 @@ export interface AnalysisSettings {
   whisper_model: 'tiny' | 'base' | 'small' | 'medium' | 'large-v3' | string;
   device: 'auto' | 'cpu' | 'cuda' | string;
   language: string | null;
+  hindi_caption_style?: 'hinglish' | 'devanagari' | string;
+  chinese_script?: 'simplified' | 'traditional' | string;
+  auto_model_for_language?: boolean;
   use_llm: boolean;
   ollama_model: string;
   ollama_url: string;
@@ -202,6 +205,41 @@ export interface AspectPresetMeta {
   hint: string;
 }
 
+export interface RequirementItem {
+  id: string;
+  kind: string;
+  model_name: string;
+  name: string;
+  why: string;
+  approx_mb: number;
+  source: string;
+  installed: boolean;
+}
+
+export interface RequirementsPlan {
+  asr_engine: string;
+  whisper_model: string;
+  items: RequirementItem[];
+  missing: RequirementItem[];
+  total_download_mb: number;
+  free_disk_mb: number;
+  disk_ok: boolean;
+  all_ready: boolean;
+  error: string | null;
+}
+
+export interface LanguageCatalogItem {
+  id: string;
+  label: string;
+  asr_code: string | null;
+  nllb_code: string | null;
+  script: string;
+  rtl: boolean;
+  cjk: boolean;
+  post_process: string;
+  preview_words: string[];
+}
+
 export interface BackendCatalog {
   aspects: AspectPresetMeta[];
   fit_modes: Array<{ key: string; hint: string }>;
@@ -209,6 +247,7 @@ export interface BackendCatalog {
   quality_levels: string[];
   resolution_presets: Array<{ label: string; height: number }>;
   mode_hints: Record<string, string>;
+  languages?: LanguageCatalogItem[];
 }
 
 export interface AppInitResult {
@@ -263,6 +302,8 @@ export interface CaptionEventsResult {
   out_w: number;
   out_h: number;
   font_family: string;
+  rtl?: boolean;
+  cjk?: boolean;
   events: CaptionEventItem[];
 }
 
@@ -508,4 +549,24 @@ export interface WindowVvcApi {
   restartBridge: () => Promise<boolean>;
   debugMainErrors?: () => Promise<{ count: number }>;
   signalReady: () => void;
+}
+
+export type TranslationUnavailableReason =
+  | 'ollama_offline'
+  | 'nllb_not_installed'
+  | 'unsupported_language'
+  | 'translation_failed';
+
+export interface TranslationStatusPayload {
+  engine: 'ollama' | 'nllb' | 'mixed' | 'none' | 'source';
+  target_lang: string | null;
+  reason: TranslationUnavailableReason | null;
+}
+
+export interface NllbStatusResult {
+  installed: boolean;
+  model: string;
+  approx_mb: number;
+  license: string;
+  path: string | null;
 }

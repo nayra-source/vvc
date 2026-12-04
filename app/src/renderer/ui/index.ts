@@ -9,6 +9,7 @@ export * from './ConflictModal';
 export * from './Modal';
 export * from './ProgressBar';
 export * from './ProgressRing';
+export * from './SetupDownloadModal';
 export * from './Stepper';
 export * from './Toast';
 export * from './TrimModal';

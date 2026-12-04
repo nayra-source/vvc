@@ -20,6 +20,7 @@ import type {
   ExportSettings,
   ReframePlanResult,
   ReframePreviewResult,
+  RequirementsPlan,
   ScoredClip,
   SelfTestResult,
   StreamInfoSummary,
@@ -342,6 +343,22 @@ export const client = {
     return raw as { task_id: string };
   },
 
+  async requirementsCheck(opts?: { language?: string | null }): Promise<RequirementsPlan> {
+    const raw = await getBridgeApi().bridgeCall('requirements.check', opts ?? {});
+    if (!isRecord(raw) || typeof raw.all_ready !== 'boolean') {
+      throw new Error('Invalid requirements.check payload');
+    }
+    return raw as unknown as RequirementsPlan;
+  },
+
+  async requirementsEnsure(opts?: { language?: string | null }): Promise<{ task_id?: string; started: boolean; all_ready: boolean; plan: RequirementsPlan }> {
+    const raw = await getBridgeApi().bridgeCall('requirements.ensure', opts ?? {});
+    if (!isRecord(raw) || typeof raw.started !== 'boolean') {
+      throw new Error('Invalid requirements.ensure payload');
+    }
+    return raw as unknown as { task_id?: string; started: boolean; all_ready: boolean; plan: RequirementsPlan };
+  },
+
   async frameGet(params: {
     path: string;
     t: number;
@@ -408,7 +425,43 @@ export const client = {
     return raw as { data_url: string; width: number; height: number };
   },
 
-  async captionsRetranscribe(language: string | null): Promise<{ language: string; updated: boolean }> {
+  async ollamaStatus(): Promise<{ connected: boolean; model: string | null }> {
+    const raw = await getBridgeApi().bridgeCall('ollama.status', {});
+    if (!isRecord(raw)) {
+      return { connected: false, model: null };
+    }
+    const connected = Boolean(raw.connected);
+    const model = typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim() : null;
+    return { connected, model };
+  },
+
+  async nllbStatus(): Promise<{ installed: boolean; model: string; approx_mb: number; license: string; path: string | null }> {
+    const raw = await getBridgeApi().bridgeCall('nllb.status', {});
+    if (!isRecord(raw)) {
+      return { installed: false, model: 'nllb-200-distilled-600M', approx_mb: 650, license: 'CC-BY-NC-4.0', path: null };
+    }
+    return {
+      installed: Boolean(raw.installed),
+      model: typeof raw.model === 'string' ? raw.model : 'nllb-200-distilled-600M',
+      approx_mb: typeof raw.approx_mb === 'number' ? raw.approx_mb : 650,
+      license: typeof raw.license === 'string' ? raw.license : 'CC-BY-NC-4.0',
+      path: typeof raw.path === 'string' ? raw.path : null,
+    };
+  },
+
+  async nllbDownload(): Promise<{ task_id?: string; installed: boolean; started: boolean }> {
+    const raw = await getBridgeApi().bridgeCall('nllb.download', {});
+    if (!isRecord(raw)) {
+      return { installed: false, started: false };
+    }
+    return {
+      ...(typeof raw.task_id === 'string' ? { task_id: raw.task_id } : {}),
+      installed: Boolean(raw.installed),
+      started: Boolean(raw.started),
+    };
+  },
+
+  async captionsRetranscribe(language: string | null): Promise<{ language: string; updated: boolean; clips?: ScoredClip[] }> {
     const raw = await getBridgeApi().bridgeCall('captions.retranscribe', { language });
     if (!isRecord(raw)) {
       return { language: language ?? 'auto', updated: false };
@@ -416,6 +469,7 @@ export const client = {
     return {
       language: typeof raw.language === 'string' ? raw.language : (language ?? 'auto'),
       updated: Boolean(raw.updated),
+      ...(Array.isArray(raw.clips) ? { clips: raw.clips as ScoredClip[] } : {}),
     };
   },
 
