@@ -5,8 +5,14 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from vvc.languages import (
+    get_language,
+    is_cjk_language,
+    is_rtl_language,
+    tokenize_caption_text,
+)
 from vvc.models import CaptionStyle, Transcript, Word
-from vvc.platform_utils import os_name
+from vvc.platform_utils import assets_dir, os_name
 
 logger = logging.getLogger("vvc.media.captions")
 
@@ -27,14 +33,55 @@ class CaptionEvent:
     words: list[CaptionWord]
 
 
-def default_caption_font() -> str:
-    """Return platform-native standard bold sans-serif font."""
+def default_caption_font(language: str | None = None) -> str:
+    """Return bundled Noto Sans font when present, else platform-native sans-serif font."""
+    spec = get_language(language)
+    script = spec.font_script if spec is not None else "latin"
+
+    if bundled_fonts_dir() is not None:
+        noto_map = {
+            "devanagari": "Noto Sans Devanagari",
+            "arabic": "Noto Sans Arabic",
+            "cjk_jp": "Noto Sans JP",
+            "cjk_kr": "Noto Sans KR",
+            "cjk_sc": "Noto Sans SC",
+            "cjk_tc": "Noto Sans SC",
+        }
+        return noto_map.get(script, "Noto Sans")
+
     os_sys = os_name()
     if os_sys == "windows":
-        return "Arial"
+        win_map = {
+            "devanagari": "Nirmala UI",
+            "arabic": "Tahoma",
+            "cjk_jp": "Yu Gothic",
+            "cjk_kr": "Malgun Gothic",
+            "cjk_sc": "Microsoft YaHei",
+            "cjk_tc": "Microsoft JhengHei",
+        }
+        return win_map.get(script, "Arial")
+
     if os_sys == "macos":
-        return "Helvetica Neue"
-    return "DejaVu Sans"
+        mac_map = {
+            "devanagari": "Kohinoor Devanagari",
+            "arabic": "Geeza Pro",
+            "cjk_jp": "Hiragino Maru Gothic ProN",
+            "cjk_kr": "Apple SD Gothic Neo",
+            "cjk_sc": "Hiragino Sans GB",
+            "cjk_tc": "Heiti TC",
+        }
+        return mac_map.get(script, "Helvetica Neue")
+
+    linux_map = {
+        "devanagari": "Noto Sans Devanagari",
+        "arabic": "Noto Sans Arabic",
+        "cjk_jp": "Noto Sans CJK JP",
+        "cjk_kr": "Noto Sans CJK KR",
+        "cjk_sc": "Noto Sans CJK SC",
+        "cjk_tc": "Noto Sans CJK TC",
+        "cyrillic": "Noto Sans",
+    }
+    return linux_map.get(script, "DejaVu Sans")
 
 
 def _hex_to_ass(hex_color: str, alpha: int = 0) -> str:
@@ -70,8 +117,20 @@ def _format_ass_time(seconds: float) -> str:
     return f"{h}:{m:02d}:{sec:02d}.{cs:02d}"
 
 
-def subtitles_filter(ass_filename: str) -> str:
+def bundled_fonts_dir() -> Path | None:
+    """Return bundled fonts directory if it contains at least one font file."""
+    for cand in (assets_dir() / "fonts", Path(__file__).resolve().parent.parent.parent / "app" / "assets" / "fonts"):
+        if cand.is_dir() and any(cand.glob("*.ttf")) or (cand.is_dir() and any(cand.glob("*.otf"))):
+            return cand
+    return None
+
+
+def subtitles_filter(ass_filename: str, fonts_dir: Path | None = None) -> str:
     """Return subtitles filter string with bare filename (run with cwd = folder holding .ass)."""
+    fdir = fonts_dir if fonts_dir is not None else bundled_fonts_dir()
+    if fdir is not None:
+        escaped = str(fdir).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+        return f"subtitles=filename='{ass_filename}':fontsdir='{escaped}'"
     return f"subtitles=filename='{ass_filename}'"
 
 
@@ -99,6 +158,28 @@ def _dedupe_words(words: list[Word]) -> list[Word]:
     return out
 
 
+def _expand_cjk_words(words: list[Word], language: str | None) -> list[Word]:
+    """Split overly long unspaced CJK word tokens into short timed chunks for clean wrapping."""
+    if not words:
+        return words
+    out: list[Word] = []
+    for w in words:
+        toks = tokenize_caption_text(w.text, language, cjk_chunk_size=3)
+        if len(toks) <= 1:
+            out.append(w)
+            continue
+        span = max(0.02, w.end - w.start)
+        weights = [max(1, len(t)) for t in toks]
+        total_w = float(sum(weights))
+        cur = w.start
+        for tok, wt in zip(toks, weights, strict=True):
+            dur = span * (wt / total_w)
+            nxt = min(w.end, cur + dur)
+            out.append(Word(text=tok, start=round(cur, 3), end=round(max(cur + 0.01, nxt), 3), prob=w.prob))
+            cur = nxt
+    return out
+
+
 def plan_caption_events(
     transcript: Transcript,
     t0: float,
@@ -108,26 +189,36 @@ def plan_caption_events(
     """Plan non-overlapping, clip-relative caption events for [t0, t1]."""
     raw_words = transcript.words_between(t0, t1)
     words = _dedupe_words(raw_words)
+    cjk_mode = is_cjk_language(transcript.language)
+    if cjk_mode:
+        words = _expand_cjk_words(words, transcript.language)
     if not words:
         return []
 
     clip_dur = max(0.1, t1 - t0)
+    max_cjk_chars = max(8, max(1, style.words_per_line) * 3)
 
-    # Group words into lines of <= words_per_line, breaking also on gaps >= 0.6s or sentence punctuation
+    # Group words into lines of <= words_per_line (or char budget for CJK), breaking also on gaps >= 0.6s or sentence punctuation
     lines: list[list[Word]] = []
     current_line: list[Word] = []
+    current_chars = 0
     for idx, w in enumerate(words):
         current_line.append(w)
+        current_chars += len(w.text)
         is_last = idx == len(words) - 1
         next_w = words[idx + 1] if not is_last else None
 
         gap_break = (next_w is not None) and (next_w.start - w.end >= 0.6)
-        punct_break = bool(re.search(r"[\.\!\?\u3002\uff01\uff1f]$", w.text))
-        len_break = len(current_line) >= max(1, style.words_per_line)
+        punct_break = bool(re.search(r"[\.\!\?\u3002\uff01\uff1f\u061f\u0964]$", w.text))
+        if cjk_mode:
+            len_break = current_chars >= max_cjk_chars or len(current_line) >= max(1, style.words_per_line) + 1
+        else:
+            len_break = len(current_line) >= max(1, style.words_per_line)
 
         if gap_break or punct_break or len_break or is_last:
             lines.append(current_line)
             current_line = []
+            current_chars = 0
 
     raw_events: list[CaptionEvent] = []
     for line_idx, line in enumerate(lines):
@@ -198,7 +289,9 @@ def build_ass(
     if not events:
         return None
 
-    font_name = style.font if style.font else default_caption_font()
+    font_name = style.font if style.font else default_caption_font(transcript.language)
+    cjk_mode = is_cjk_language(transcript.language)
+    rtl_mode = is_rtl_language(transcript.language)
     font_size = max(12, int(round(style.size_ratio * out_h)))
     margin_v = max(10, int(round(style.margin_v_ratio * out_h)))
     outline_val = max(0.0, style.outline)
@@ -247,7 +340,10 @@ def build_ass(
                 parts.append(f"{{\\c{c_highlight}}}{w.text}{{\\c{c_primary}}}")
             else:
                 parts.append(w.text)
-        line_text = " ".join(parts)
+        joiner = "" if cjk_mode else " "
+        line_text = joiner.join(parts)
+        if rtl_mode:
+            line_text = f"\u200F{line_text}"
         dialogues.append(f"Dialogue: 0,{t_start_str},{t_end_str},Viral,,0,0,0,,{line_text}")
 
     if not dialogues:

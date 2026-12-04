@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from vvc.config import _parse_caption_style
+from vvc.languages import is_cjk_language, is_rtl_language
 from vvc.media.captions import build_ass, default_caption_font, plan_caption_events, subtitles_filter
 from vvc.media.reframe import final_size, preview_filter
 from vvc.models import Segment, Transcript, VVCError, Word
@@ -52,7 +53,9 @@ def build_caption_events_payload(
     return {
         "out_w": int(out_w),
         "out_h": int(out_h),
-        "font_family": style.font if style.font else default_caption_font(),
+        "font_family": style.font if style.font else default_caption_font(patched.language),
+        "rtl": is_rtl_language(patched.language),
+        "cjk": is_cjk_language(patched.language),
         "events": [
             {
                 "start": float(ev.start),

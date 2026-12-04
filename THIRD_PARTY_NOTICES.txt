@@ -29,6 +29,7 @@ COPYLEFT & LEGAL REVIEW NOTICE
    - Silero VAD ONNX (bundled with faster-whisper): MIT License
    - VADER Sentiment Lexicon: MIT License
    - Inter & JetBrains Mono Fonts: SIL Open Font License 1.1 (see app/assets/fonts/LICENSE-*.txt)
+   - Noto Sans Fonts (Latin, Cyrillic, Devanagari, Arabic, JP, KR, SC): SIL Open Font License 1.1 (see assets/fonts/OFL.txt)
 
 4. Electron & Production Node Dependencies
    - Electron (^45.5.0) — MIT License (https://github.com/electron/electron)
