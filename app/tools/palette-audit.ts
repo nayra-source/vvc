@@ -27,6 +27,7 @@ const ALLOWED_HEX = new Set([
   '#EC6F4D',
   '#DE6146',
   '#E63B0E',
+  '#FFD400',
   '#F6F6F6',
   '#A6A6A6',
   '#949494',

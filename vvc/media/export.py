@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import json
 import logging
+import os
 import re
 import shlex
 import shutil
@@ -20,6 +21,7 @@ import numpy as np
 from vvc.config import ASPECTS, FORMATS, _migrate_aspect, _migrate_fit
 from vvc.core.events import CancelToken, Emitter
 from vvc.hardware import HardwareInfo
+from vvc.media.active_speaker import build_speaker_camera_path
 from vvc.media.captions import build_ass, subtitles_filter
 from vvc.media.encoders import (
     audio_args,
@@ -34,6 +36,7 @@ from vvc.media.reframe import build_frame_camera_path, build_reframe, final_size
 from vvc.media.reframe_render import render_reframed
 from vvc.media.trim_silence import find_speech_segments
 from vvc.models import (
+    AudioFeatures,
     Cancelled,
     ExportResult,
     ExportSettings,
@@ -546,6 +549,9 @@ def export_clips(
     hw: HardwareInfo,
     emit: Emitter,
     cancel: CancelToken,
+    *,
+    models_dir: Path | None = None,
+    audio: AudioFeatures | None = None,
 ) -> list[ExportResult]:
     """Execute batch export of approved clips with automatic retry on hardware encoder failure."""
     cancel.raise_if_cancelled()
@@ -664,23 +670,43 @@ def export_clips(
                     fps = video.fps if video.fps > 0 else 30.0
                     segs = find_speech_segments(transcript, clip.start, clip.end)
                     join_cuts = [s for s, _ in segs[1:]]
-                    path_arr = build_frame_camera_path(
-                        video,
-                        visual,
-                        clip.start,
-                        clip.end,
-                        settings.aspect,
-                        fps=fps,
-                        extra_cut_times=join_cuts,
-                    )
-                    # If silence was cut, slice the planned path to only keep speech frames
-                    if len(segs) > 1:
-                        keep_slices = []
-                        for seg_s, seg_e in segs:
-                            i0 = max(0, int(round((seg_s - clip.start) * fps)))
-                            i1 = min(len(path_arr), max(i0 + 1, int(round((seg_e - clip.start) * fps))))
-                            keep_slices.append(path_arr[i0:i1])
-                        path_arr = np.concatenate(keep_slices, axis=0) if keep_slices else path_arr
+                    path_arr: np.ndarray | None = None
+                    if settings.speaker_focus:
+                        eff_models_dir = models_dir if models_dir is not None else get_app_dirs().models
+
+                        def _on_speaker_prog(frac: float, msg: str = "") -> None:
+                            overall = (idx + frac * 0.25) / total_clips
+                            label = msg or f"Focusing speaker on clip {idx + 1}/{total_clips}"
+                            emit.progress("export", overall, label)
+
+                        debug_path: Path | None = None
+                        if os.environ.get("VVC_DEBUG_ASD") == "1":
+                            debug_dir = Path(tempfile.gettempdir()) / "vvc_debug_asd"
+                            debug_dir.mkdir(parents=True, exist_ok=True)
+                            debug_path = debug_dir / f"{built.final.stem}_debug_asd.mp4"
+                        path_arr = build_speaker_camera_path(
+                            ffmpeg_path=hw.ffmpeg_path,
+                            models_dir=eff_models_dir,
+                            video=video,
+                            t0=clip.start,
+                            t1=clip.end,
+                            aspect=settings.aspect,
+                            fps=fps,
+                            audio=audio,
+                            cancel=cancel,
+                            on_progress=_on_speaker_prog,
+                            debug_dst=debug_path,
+                        )
+                    if path_arr is None:
+                        path_arr = build_frame_camera_path(
+                            video,
+                            visual,
+                            clip.start,
+                            clip.end,
+                            settings.aspect,
+                            fps=fps,
+                            extra_cut_times=join_cuts,
+                        )
 
                     out_w, out_h = final_size(settings.aspect, settings.fit, video.width, video.height, settings.output_height)
                     encoders = available_encoders(hw.ffmpeg_path)
@@ -692,14 +718,14 @@ def export_clips(
 
                     vf_extra: list[str] = []
                     pipe_cwd: Path | None = None
-                    if choice.filter_suffix:
-                        vf_extra.append(choice.filter_suffix)
                     if settings.captions and hw.has_subtitles_filter and transcript is not None and not transcript.is_empty:
                         ass_path = clip_workdir / "captions.ass"
                         ass_generated = build_ass(transcript, clip.start, clip.end, out_w, out_h, settings.caption_style, ass_path)
                         if ass_generated is not None:
                             pipe_cwd = clip_workdir
                             vf_extra.append(subtitles_filter(ass_path.name))
+                    if choice.filter_suffix:
+                        vf_extra.append(choice.filter_suffix)
 
                     on_clip_frac = make_on_frac(idx)
                     render_reframed(

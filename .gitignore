@@ -23,6 +23,7 @@ venv.bak/
 .pytest_cache/
 .mypy_cache/
 .coverage
+coverage/
 htmlcov/
 
 # =============================================================================
@@ -52,6 +53,8 @@ fallback_out/
 # =============================================================================
 *.onnx
 *.onnx.part
+*.model
+*.model.part
 *.bin
 *.pt
 
@@ -76,12 +79,14 @@ ehthumbs.db
 node_modules/
 app/node_modules/
 app/dist/
+app/out/
 app/release/
 app/test-results/
 app/playwright-report/
 app/blob-report/
 app/playwright/.cache/
 app/.eslintcache
+docs/screenshots/
 packaging/bin/
 packaging/dist/
 packaging/build/

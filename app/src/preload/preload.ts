@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 export type Unsubscribe = () => void;
 
@@ -10,6 +10,7 @@ export interface VvcPreloadApi {
   onInitData: (cb: (data: unknown) => void) => Unsubscribe;
   onShortcut: (cb: (action: string) => void) => Unsubscribe;
   openVideoDialog: () => Promise<string | null>;
+  getPathForFile: (file: File) => string;
   chooseFolderDialog: (initialDir?: string) => Promise<string | null>;
   revealInFolder: (targetPath: string) => Promise<void>;
   trashItem: (targetPath: string) => Promise<boolean>;
@@ -60,6 +61,7 @@ const api: VvcPreloadApi = {
   onInitData: (cb) => subscribe('vvc:init-data', cb),
   onShortcut: (cb) => subscribe('vvc:shortcut', (p) => cb(typeof p === 'string' ? p : '')),
   openVideoDialog: () => ipcRenderer.invoke('vvc:dialog-open-video'),
+  getPathForFile: (file) => webUtils.getPathForFile(file),
   chooseFolderDialog: (initialDir) => ipcRenderer.invoke('vvc:dialog-choose-folder', initialDir),
   revealInFolder: (targetPath) => ipcRenderer.invoke('vvc:reveal-in-folder', targetPath),
   trashItem: (targetPath) => ipcRenderer.invoke('vvc:trash-item', targetPath),

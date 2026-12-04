@@ -10,8 +10,27 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_APP = ROOT / "app" / "release" / "mac-arm64" / "vvc.app"
-FROZEN_BRIDGE = ROOT / "build" / "bridge" / "macos-arm64" / "vvc-bridge"
+def _default_app_and_bridge() -> tuple[Path, Path, str]:
+    if sys.platform == "darwin":
+        return (
+            ROOT / "app" / "release" / "mac-arm64" / "vvc.app",
+            ROOT / "build" / "bridge" / "macos-arm64" / "vvc-bridge",
+            "darwin-arm64",
+        )
+    if sys.platform.startswith("win"):
+        return (
+            ROOT / "app" / "release" / "win-unpacked",
+            ROOT / "build" / "bridge" / "windows-x64" / "vvc-bridge",
+            "win32-x64",
+        )
+    return (
+        ROOT / "app" / "release" / "linux-unpacked",
+        ROOT / "build" / "bridge" / "linux-x64" / "vvc-bridge",
+        "linux-x64",
+    )
+
+
+DEFAULT_APP, FROZEN_BRIDGE, PLATFORM_BIN_DIR = _default_app_and_bridge()
 
 
 def dir_size_mb(path: Path) -> float:
@@ -94,7 +113,8 @@ def audit_tree(label: str, root: Path) -> list[str]:
 
 
 def audit_asar(app_dir: Path) -> tuple[list[str], list[str]]:
-    asar_path = app_dir / "Contents" / "Resources" / "app.asar"
+    res_dir = app_dir / "Contents" / "Resources" if sys.platform == "darwin" else app_dir / "resources"
+    asar_path = res_dir / "app.asar"
     if not asar_path.is_file():
         return [f"Missing app.asar at {asar_path}"], []
     files = _read_asar_files(asar_path)
@@ -126,19 +146,20 @@ def main() -> int:
 
     app_dir = args.app
     if app_dir.is_dir():
-        res = app_dir / "Contents" / "Resources"
+        res = app_dir / "Contents" / "Resources" if sys.platform == "darwin" else app_dir / "resources"
         print(f"App bundle:    {app_dir} ({dir_size_mb(app_dir):.1f} MB)")
+        exe_ext = ".exe" if sys.platform.startswith("win") else ""
         for req_rel in (
-            "vvc-bridge/vvc-bridge",
-            "bin/darwin-arm64/ffmpeg",
-            "bin/darwin-arm64/ffprobe",
-            "bin/darwin-arm64/deno",
+            f"vvc-bridge/vvc-bridge{exe_ext}",
+            f"bin/{PLATFORM_BIN_DIR}/ffmpeg{exe_ext}",
+            f"bin/{PLATFORM_BIN_DIR}/ffprobe{exe_ext}",
+            f"bin/{PLATFORM_BIN_DIR}/deno{exe_ext}",
             "assets/face_detection_yunet_2023mar.onnx",
             "THIRD_PARTY_NOTICES.txt",
             "LICENSE.txt",
         ):
             if not (res / req_rel).is_file():
-                all_issues.append(f"Missing required resource: Contents/Resources/{req_rel}")
+                all_issues.append(f"Missing required resource: {res.name}/{req_rel}")
 
         all_issues += audit_tree("app-resources", res)
         asar_issues, asar_files = audit_asar(app_dir)

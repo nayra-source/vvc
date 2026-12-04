@@ -1,10 +1,16 @@
 """Verification tests for Phase 5 Export Workspace and GUI components."""
 from __future__ import annotations
 
+import importlib.util
 import tempfile
 import time
+import unittest
 from pathlib import Path
 from typing import Any
+
+if importlib.util.find_spec("customtkinter") is None:
+    raise unittest.SkipTest("Legacy CustomTkinter GUI removed")
+
 import customtkinter as ctk
 
 from vvc.config import default_settings

@@ -308,6 +308,46 @@ class TestReframeExport(unittest.TestCase):
         fw_scaled, fh_scaled = final_size("9:16 Vertical", FIT_CROP, 1920, 1080, output_height=1920)
         self.assertEqual((fw_scaled, fh_scaled), (1080, 1920))
 
+    def test_export_speaker_focus_no_debug_file(self) -> None:
+        import os
+
+        out_dir = self.tmp_path / "out_speaker_focus"
+        clip = make_scored_clip(3, 0.5, 2.5, "Speaker Focus")
+        settings = ExportSettings(
+            output_dir=out_dir,
+            ext=".mp4",
+            aspect="9:16 Vertical",
+            fit=FIT_CROP,
+            fast_copy=False,
+            captions=False,
+            speaker_focus=True,
+        )
+        cancel = CancelToken()
+        emit = Emitter("test", lambda _: None)
+        prev = os.environ.pop("VVC_DEBUG_ASD", None)
+        try:
+            results = export_clips(
+                video=self.video_info,
+                clips=[clip],
+                settings=settings,
+                transcript=None,
+                visual=None,
+                hw=self.hw,
+                emit=emit,
+                cancel=cancel,
+            )
+        finally:
+            if prev is not None:
+                os.environ["VVC_DEBUG_ASD"] = prev
+
+        self.assertEqual(len(results), 1)
+        r = results[0]
+        self.assertTrue(r.ok, f"Export failed: {r.error}")
+        assert r.path is not None
+        files = sorted(p.name for p in out_dir.iterdir())
+        self.assertEqual(files, sorted([r.path.name, "viral_report.csv", "viral_report.json"]))
+        self.assertFalse(any("_debug" in name for name in files))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -84,9 +84,9 @@ def ensure_whisper_model(
     approx_mb = _APPROX_MODEL_MB.get(model_name, 140)
     if emit is not None:
         emit.progress(
-            "model_download",
-            0.05,
-            f"Downloading speech model (about {approx_mb} MB, one time)...",
+            kind,
+            0.05 if kind != "assets" else 0.82,
+            f"Preparing smart speech & caption tools (about {approx_mb} MB, one time)…",
         )
 
     models_dir.mkdir(parents=True, exist_ok=True)
@@ -97,7 +97,7 @@ def ensure_whisper_model(
         if cancel is not None:
             cancel.raise_if_cancelled()
         if emit is not None:
-            emit.progress("model_download", 0.15, "Speech model ready.")
+            emit.progress(kind, 0.15 if kind != "assets" else 0.96, "Almost ready…")
         return str(path)
     except Exception as exc:
         if cancel is not None and cancel.cancelled:

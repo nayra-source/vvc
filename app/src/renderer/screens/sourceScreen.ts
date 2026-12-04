@@ -1,11 +1,45 @@
 import { client, toMediaUrl } from '../api/client';
-import type { VideoInfo } from '../api/types';
+import type { CachedVideoEntry, VideoInfo } from '../api/types';
 import { store, type AppStoreState } from '../state/store';
-import { createButton, type ToastManager } from '../ui';
+import { createButton, openConfirmModal, type ToastManager } from '../ui';
 import { openDownloadModal } from './sourceDownload';
 
 const recentThumbCache = new Map<string, string>();
 const recentDurationCache = new Map<string, number>();
+let cachedAnalyzedVideos: CachedVideoEntry[] = [];
+
+async function openCachedExports(videoPath: string, toasts: ToastManager): Promise<void> {
+  try {
+    store.update({ statusMessage: 'Loading clips…' });
+    const loaded = await client.analysisLoadCached(videoPath);
+    recentDurationCache.set(loaded.video.path, loaded.video.duration);
+    store.update({
+      video: loaded.video,
+      videoOrigin: { kind: 'file' },
+      analysis: loaded.analysis,
+      clips: loaded.clips,
+      removedClips: [],
+      results: [],
+      activeTask: null,
+      videoThumbPath: recentThumbCache.get(loaded.video.path) ?? null,
+      statusMessage: `Loaded ${loaded.clips.length} clips`,
+    });
+    if (!recentThumbCache.has(loaded.video.path)) {
+      const tThumb = Math.min(1.0, loaded.video.duration / 2);
+      void client.thumbsGet(loaded.video.path, [tThumb], 480).then((thumbs) => {
+        if (thumbs[0]?.path) {
+          recentThumbCache.set(loaded.video.path, thumbs[0].path);
+          store.update({ videoThumbPath: thumbs[0].path });
+        }
+      }).catch(() => undefined);
+    }
+    store.setWorkspace('export');
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    store.update({ statusMessage: 'Ready' });
+    toasts.show(`Could not open clips: ${msg}`, 'danger');
+  }
+}
 
 function fmtDuration(sec: number): string {
   const s = Math.max(0, Math.round(sec));
@@ -20,11 +54,47 @@ function videoDisplayTitle(filePath: string, duration?: number): string {
   return duration && duration > 0 ? `${clean} - ${fmtDuration(duration)}` : clean;
 }
 
+function triggerCreateClips(_toasts: ToastManager): void {
+  const curState = store.getState();
+  const v = curState.video;
+  if (!v || curState.activeTask !== null) return;
+  store.update({ analysisError: null });
+  store.setWorkspace('analyze');
+}
+
 export async function probeAndLoadVideo(
   videoPath: string,
   toasts: ToastManager,
   origin: { kind: 'file' | 'link'; site?: string; url?: string } = { kind: 'file' },
 ): Promise<VideoInfo | null> {
+  const curState = store.getState();
+  const existingPath = curState.video?.path;
+  if (origin.kind === 'file' && existingPath && existingPath === videoPath) {
+    const fileName = existingPath.split(/[/\\]/).pop() ?? 'This video';
+    const hasClips = curState.analysis?.video.path === existingPath && curState.clips.length > 0;
+    openConfirmModal({
+      title: 'Video already added',
+      message: `"${fileName}" is already loaded and ready. Would you like to go ahead and create your clips?`,
+      confirmLabel: 'Go to clips',
+      cancelLabel: 'Stay here',
+      variant: 'primary',
+      onConfirm: () => {
+        if (hasClips) {
+          store.setWorkspace('export');
+        } else {
+          void client.analysisIsCached(existingPath).then((isCached) => {
+            if (isCached) {
+              void openCachedExports(existingPath, toasts);
+            } else {
+              void triggerCreateClips(toasts);
+            }
+          });
+        }
+      },
+    });
+    return curState.video;
+  }
+
   try {
     store.update({ statusMessage: 'Checking video…' });
     const info = await client.videoProbe(videoPath);
@@ -49,6 +119,85 @@ export async function probeAndLoadVideo(
 }
 
 export function renderSourceScreen(container: HTMLElement, state: AppStoreState, toasts: ToastManager): void {
+  if (state.assetProvisioning.status === 'running' || state.assetProvisioning.status === 'error') {
+    const setupScreen = document.createElement('div');
+    setupScreen.className = 'screen-setup';
+
+    const card = document.createElement('div');
+    card.className = 'vvc-card setup-card';
+    card.dataset.testid = 'asset-provisioning-banner';
+
+    const isError = state.assetProvisioning.status === 'error';
+
+    const title = document.createElement('h1');
+    title.className = 't-section-title setup-card__title';
+    title.textContent = isError
+      ? 'Internet connection needed to finish first-time setup'
+      : 'Setting up Viral Video Clipper';
+
+    const msg = document.createElement('p');
+    msg.className = 'setup-card__msg';
+    msg.dataset.testid = 'asset-provisioning-msg';
+    msg.textContent = isError
+      ? 'Connect to the internet and click Retry to continue.'
+      : (state.assetProvisioning.message || 'Preparing smart speech & caption tools…');
+
+    card.append(title, msg);
+
+    if (!isError) {
+      const pct = Math.max(4, Math.round(state.assetProvisioning.fraction * 100));
+      const track = document.createElement('div');
+      track.className = 'setup-card__track';
+      const fill = document.createElement('div');
+      fill.className = 'setup-card__fill';
+      fill.dataset.testid = 'asset-provisioning-fill';
+      fill.style.width = `${pct}%`;
+      track.appendChild(fill);
+
+      const meta = document.createElement('div');
+      meta.className = 'setup-card__meta';
+      const note = document.createElement('span');
+      note.textContent = 'This only happens once on first launch.';
+      const pctEl = document.createElement('span');
+      pctEl.dataset.testid = 'asset-provisioning-pct';
+      pctEl.textContent = `${pct}%`;
+      meta.append(note, pctEl);
+
+      card.append(track, meta);
+    } else {
+      const actions = document.createElement('div');
+      actions.className = 'setup-card__actions';
+      const retryBtn = createButton({
+        label: 'Retry',
+        variant: 'sm',
+        id: 'btn-asset-retry',
+        onClick: () => {
+          store.update({
+            assetProvisioning: { status: 'running', fraction: 0.05, message: 'Retrying setup…', error: null },
+          });
+          void client.assetsEnsure().catch((err) => {
+            const errMsg = err instanceof Error ? err.message : 'Connect to the internet and try again.';
+            store.update({
+              assetProvisioning: {
+                status: 'error',
+                fraction: 0,
+                message: 'Internet connection needed to finish first-time setup',
+                error: errMsg,
+              },
+            });
+          });
+        },
+      });
+      retryBtn.el.dataset.testid = 'asset-retry-btn';
+      actions.appendChild(retryBtn.el);
+      card.appendChild(actions);
+    }
+
+    setupScreen.appendChild(card);
+    container.replaceChildren(setupScreen);
+    return;
+  }
+
   const screen = document.createElement('div');
   screen.className = 'screen-add';
 
@@ -167,17 +316,34 @@ export function renderSourceScreen(container: HTMLElement, state: AppStoreState,
   // Drag & drop support
   dropZone.addEventListener('dragover', (e) => {
     e.preventDefault();
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = 'copy';
+    }
     dropZone.classList.add('is-dragover');
   });
-  dropZone.addEventListener('dragleave', () => {
-    dropZone.classList.remove('is-dragover');
+  dropZone.addEventListener('dragleave', (e) => {
+    const related = e.relatedTarget as Node | null;
+    if (!related || !dropZone.contains(related)) {
+      dropZone.classList.remove('is-dragover');
+    }
   });
   dropZone.addEventListener('drop', (e) => {
     e.preventDefault();
+    e.stopPropagation();
     dropZone.classList.remove('is-dragover');
+    if (store.getState().activeTask !== null) return;
     const file = e.dataTransfer?.files?.[0] as (File & { path?: string }) | undefined;
-    if (file?.path) {
-      void probeAndLoadVideo(file.path, toasts);
+    if (!file) return;
+    let filePath = '';
+    try {
+      filePath = client.api().getPathForFile?.(file) || file.path || '';
+    } catch {
+      filePath = file.path || '';
+    }
+    if (filePath) {
+      void probeAndLoadVideo(filePath, toasts);
+    } else {
+      toasts.show('Could not read dropped file path.', 'warn');
     }
   });
 
@@ -190,13 +356,7 @@ export function renderSourceScreen(container: HTMLElement, state: AppStoreState,
     id: 'btn-create-clips',
     disabled: !state.video || state.activeTask !== null,
     onClick: () => {
-      const v = store.getState().video;
-      if (!v) return;
-      store.setWorkspace('analyze');
-      void client.analysisStart(v.path).catch((err) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        toasts.show(`Could not start analysis: ${msg}`, 'danger');
-      });
+      void triggerCreateClips(toasts);
     },
   });
   ctaWrap.appendChild(createBtn.el);
@@ -210,9 +370,42 @@ export function renderSourceScreen(container: HTMLElement, state: AppStoreState,
     recentSection.className = 'recent-section';
     recentSection.setAttribute('aria-label', 'Recent videos');
 
+    const recentHeader = document.createElement('div');
+    recentHeader.className = 'recent-section__header';
+
     const recentHeading = document.createElement('h2');
     recentHeading.className = 'recent-section__heading';
     recentHeading.textContent = 'Recent videos';
+
+    const clearRecentBtn = createButton({
+      label: 'Clear recent',
+      variant: 'link',
+      id: 'btn-clear-recent',
+      onClick: () => {
+        openConfirmModal({
+          title: 'Clear recent videos?',
+          message: 'This will remove all items from your recent videos list. Your video files on disk will not be deleted.',
+          confirmLabel: 'Clear recent',
+          cancelLabel: 'Keep',
+          onConfirm: () => {
+            const s = store.getState().settings;
+            if (!s) return;
+            const next = structuredClone(s);
+            next.recent_videos = [];
+            store.setSettings(next);
+            void client.setSettings(next).then(() => {
+              toasts.show('Recent videos cleared', 'info');
+            }).catch((err) => {
+              const msg = err instanceof Error ? err.message : String(err);
+              toasts.show(`Could not clear recent videos: ${msg}`, 'danger');
+            });
+          },
+        });
+      },
+    });
+    clearRecentBtn.el.classList.add('recent-section__clear');
+
+    recentHeader.append(recentHeading, clearRecentBtn.el);
 
     const grid = document.createElement('div');
     grid.className = 'recent-grid';
@@ -268,9 +461,163 @@ export function renderSourceScreen(container: HTMLElement, state: AppStoreState,
       grid.appendChild(card);
     });
 
-    recentSection.append(recentHeading, grid);
+    recentSection.append(recentHeader, grid);
     screen.appendChild(recentSection);
   }
+
+  // 4. Previously analyzed videos (direct jump to Export tab)
+  const analyzedSection = document.createElement('section');
+  analyzedSection.className = 'recent-section';
+  analyzedSection.id = 'analyzed-history-section';
+  analyzedSection.setAttribute('aria-label', 'Previously analyzed');
+
+  const renderAnalyzedList = (items: CachedVideoEntry[]): void => {
+    analyzedSection.replaceChildren();
+    if (items.length === 0) {
+      analyzedSection.hidden = true;
+      return;
+    }
+    analyzedSection.hidden = false;
+
+    const analyzedHeader = document.createElement('div');
+    analyzedHeader.className = 'recent-section__header';
+    const analyzedHeading = document.createElement('h2');
+    analyzedHeading.className = 'recent-section__heading';
+    analyzedHeading.textContent = 'Previously analyzed';
+
+    const clearAnalyzedBtn = createButton({
+      label: 'Clear cache',
+      variant: 'link',
+      id: 'btn-clear-analyzed',
+      onClick: () => {
+        openConfirmModal({
+          title: 'Clear all video cache?',
+          message: 'This will delete all cached analysis data and clip history. Your original videos and exported files on disk will not be deleted.',
+          confirmLabel: 'Clear cache',
+          cancelLabel: 'Keep',
+          onConfirm: () => {
+            void client.cacheClear().then(() => {
+              cachedAnalyzedVideos = [];
+              renderAnalyzedList([]);
+              toasts.show('Video cache cleared', 'info');
+            }).catch((err) => {
+              const msg = err instanceof Error ? err.message : String(err);
+              toasts.show(`Could not clear cache: ${msg}`, 'danger');
+            });
+          },
+        });
+      },
+    });
+    clearAnalyzedBtn.el.classList.add('recent-section__clear');
+
+    void client.cacheInfo().then((info) => {
+      if (clearAnalyzedBtn.el.isConnected && info.size_bytes > 0) {
+        const mb = (info.size_bytes / (1024 * 1024)).toFixed(1);
+        clearAnalyzedBtn.setLabel(`Clear cache (${mb} MB)`);
+      }
+    }).catch(() => undefined);
+
+    analyzedHeader.append(analyzedHeading, clearAnalyzedBtn.el);
+
+    const aGrid = document.createElement('div');
+    aGrid.className = 'recent-grid';
+
+    items.slice(0, 3).forEach((item) => {
+      const card = document.createElement('div');
+      card.className = 'recent-card';
+      card.tabIndex = 0;
+      card.setAttribute('role', 'button');
+      card.setAttribute('aria-label', `View clips for ${item.title}`);
+
+      const cachedThumb = recentThumbCache.get(item.path);
+      if (cachedThumb) {
+        const img = document.createElement('img');
+        img.className = 'recent-card__img';
+        img.src = toMediaUrl(cachedThumb);
+        img.alt = item.title;
+        card.appendChild(img);
+      } else {
+        const ph = document.createElement('div');
+        ph.className = 'recent-card__placeholder';
+        card.appendChild(ph);
+
+        void client.thumbsGet(item.path, [1.0], 480).then((thumbs) => {
+          if (thumbs[0]?.path) {
+            recentThumbCache.set(item.path, thumbs[0].path);
+            const img = document.createElement('img');
+            img.className = 'recent-card__img';
+            img.src = toMediaUrl(thumbs[0].path);
+            img.alt = item.title;
+            ph.replaceWith(img);
+          }
+        }).catch(() => undefined);
+      }
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'recent-card__delete';
+      delBtn.setAttribute('aria-label', `Delete cache for ${item.title}`);
+      delBtn.title = 'Delete cached analysis';
+      delBtn.textContent = '×';
+      delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openConfirmModal({
+          title: 'Delete cached analysis?',
+          message: `Remove cached clips and analysis for "${item.title}"? Your original video and exported files on disk will not be deleted.`,
+          confirmLabel: 'Delete cache',
+          cancelLabel: 'Keep',
+          onConfirm: () => {
+            void client.cacheDeleteVideo(item.path).then(() => {
+              cachedAnalyzedVideos = cachedAnalyzedVideos.filter((v) => v.path !== item.path);
+              renderAnalyzedList(cachedAnalyzedVideos);
+              toasts.show('Cached analysis deleted', 'info');
+            }).catch((err) => {
+              const msg = err instanceof Error ? err.message : String(err);
+              toasts.show(`Could not delete cache: ${msg}`, 'danger');
+            });
+          },
+        });
+      });
+
+      const overlay = document.createElement('div');
+      overlay.className = 'recent-card__overlay';
+
+      const cardTitle = document.createElement('div');
+      cardTitle.className = 'recent-card__title';
+      cardTitle.textContent = videoDisplayTitle(item.path, item.duration);
+
+      const cardAction = document.createElement('div');
+      cardAction.className = 'recent-card__action';
+      cardAction.textContent = item.clip_count > 0 ? `View ${item.clip_count} clips →` : 'View clips →';
+
+      overlay.append(cardTitle, cardAction);
+      card.append(delBtn, overlay);
+
+      card.addEventListener('click', () => {
+        void openCachedExports(item.path, toasts);
+      });
+      card.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          void openCachedExports(item.path, toasts);
+        }
+      });
+
+      aGrid.appendChild(card);
+    });
+
+    analyzedSection.append(analyzedHeader, aGrid);
+  };
+
+  renderAnalyzedList(cachedAnalyzedVideos);
+  screen.appendChild(analyzedSection);
+
+  void client.analysisListCached().then((items) => {
+    cachedAnalyzedVideos = items;
+    if (analyzedSection.isConnected) {
+      renderAnalyzedList(items);
+    }
+  }).catch(() => undefined);
 
   container.replaceChildren(screen);
 }

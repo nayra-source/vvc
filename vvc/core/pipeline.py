@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import concurrent.futures
+import re
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -32,6 +34,22 @@ from vvc.models import (
     VVCError,
 )
 from vvc.platform_utils import AppDirs, assets_dir
+
+
+def _fmt_ts(sec: float) -> str:
+    s = max(0, int(round(sec)))
+    m, rem = divmod(s, 60)
+    return f"{m:02d}:{rem:02d}"
+
+
+def _parse_time_hint(msg: str) -> str | None:
+    m = re.search(r"(\d+(?:\.\d+)?)s\s*/\s*\d+(?:\.\d+)?s", msg)
+    if m:
+        return _fmt_ts(float(m.group(1)))
+    m_range = re.search(r"\((\d+(?:\.\d+)?)s-(\d+(?:\.\d+)?)s\)", msg)
+    if m_range:
+        return f"{_fmt_ts(float(m_range.group(1)))} - {_fmt_ts(float(m_range.group(2)))}"
+    return None
 
 
 class AnalysisPipeline:
@@ -73,25 +91,48 @@ class AnalysisPipeline:
             raise VVCError(
                 f"Video duration ({info.duration:.1f}s) is too short (minimum 3.0s)."
             )
-        self.emit.progress("probe", 0.02, f"Probed: {info.width}x{info.height}, {info.duration:.1f}s")
+        self.emit.progress(
+            "probe",
+            0.02,
+            f"Probed: {info.width}x{info.height}, {info.duration:.1f}s",
+            telemetry={"subStage": "probe_done", "realPercent": 2, "durationSec": round(info.duration, 1)},
+        )
 
         # 2. Check cache unless forced
         if not force and self.cache is not None:
             cached = self.cache.load(resolved_video, self.settings.whisper_model, self.settings.language)
             if cached is not None:
                 self.emit.log("Loaded cached analysis")
-                self.emit.progress("cache", 0.90, "Loaded cached analysis")
+                self.emit.progress(
+                    "cache",
+                    0.90,
+                    "Loaded cached analysis",
+                    telemetry={"subStage": "audio_extracted", "realPercent": 90, "durationSec": round(info.duration, 1)},
+                )
                 return cached
+            if self.cache.has_stale_version(resolved_video):
+                self.emit.log("Previous cache invalidated due to app update; re-analyzing.")
+                self.emit.progress("probe", 0.02, "Re-analyzing (app updated)...")
 
         # 3. Audio extraction
         self.cancel.raise_if_cancelled()
-        self.emit.progress("audio_extract", 0.03, "Extracting audio...")
+        self.emit.progress(
+            "audio_extract",
+            0.03,
+            "Extracting audio...",
+            telemetry={"subStage": "audio_extracting", "realPercent": 3, "durationSec": round(info.duration, 1)},
+        )
 
         t_start = time.time()
         progress_lock = threading.Lock()
         last_reported_frac = [0.05]
 
-        def _update_combined_progress(stage: str, frac: float, msg: str) -> None:
+        def _update_combined_progress(
+            stage: str,
+            frac: float,
+            msg: str,
+            telemetry: dict[str, Any] | None = None,
+        ) -> None:
             with progress_lock:
                 overall = max(last_reported_frac[0], frac)
                 last_reported_frac[0] = overall
@@ -99,10 +140,22 @@ class AnalysisPipeline:
                 elapsed = time.time() - t_start
                 if overall > 0.05 and overall < 1.0:
                     eta_s = (elapsed / overall) * (1.0 - overall)
-                self.emit.progress(stage, overall, msg, eta_s=eta_s)
+                payload = dict(telemetry) if telemetry else {}
+                payload["realPercent"] = round(overall * 100, 1)
+                self.emit.progress(stage, overall, msg, eta_s=eta_s, telemetry=payload)
 
         with temp_wav(self.hw.ffmpeg_path, resolved_video, self.cancel) as wav_path:
-            self.emit.progress("audio_extract", 0.05, "Audio extraction complete")
+            self.emit.progress(
+                "audio_extract",
+                0.05,
+                "Audio extraction complete",
+                telemetry={
+                    "subStage": "audio_extracted",
+                    "realPercent": 5,
+                    "durationSec": round(info.duration, 1),
+                    "sampleRateHz": 16000,
+                },
+            )
             self.cancel.raise_if_cancelled()
 
             # 4. Pre-decode WAV once and share float32 mono array between transcription and audio analysis
@@ -124,7 +177,14 @@ class AnalysisPipeline:
                     def _on_visual(frac: float, msg: str = "") -> None:
                         # maps visual 0..1 to overall 0.05..0.85
                         overall = 0.05 + max(0.0, min(1.0, frac)) * (0.85 - 0.05)
-                        _update_combined_progress("visual", overall, f"Visual: {msg}" if msg else "Visual analysis")
+                        telem: dict[str, Any] = {
+                            "subStage": "visual_scanning",
+                            "durationSec": round(info.duration, 1),
+                        }
+                        ts_hint = _parse_time_hint(msg)
+                        if ts_hint:
+                            telem["timestampHint"] = ts_hint
+                        _update_combined_progress("visual", overall, f"Visual: {msg}" if msg else "Visual analysis", telem)
 
                     return analyze_visual(
                         video=resolved_video,
@@ -153,7 +213,17 @@ class AnalysisPipeline:
                 def _on_transcribe(frac: float, msg: str = "") -> None:
                     # maps transcribe 0..1 to overall 0.05..0.80
                     overall = 0.05 + max(0.0, min(1.0, frac)) * (0.80 - 0.05)
-                    _update_combined_progress("transcribe", overall, f"Transcribing: {msg}" if msg else "Transcribing")
+                    telem: dict[str, Any] = {
+                        "subStage": "transcription_chunk",
+                        "durationSec": round(info.duration, 1),
+                    }
+                    ts_hint = _parse_time_hint(msg)
+                    if ts_hint:
+                        telem["timestampHint"] = ts_hint
+                    m_seg = re.search(r"\((\d+)\s+segments\)", msg)
+                    if m_seg:
+                        telem["segmentCount"] = int(m_seg.group(1))
+                    _update_combined_progress("transcribe", overall, f"Transcribing: {msg}" if msg else "Transcribing", telem)
 
                 audio_in: Path | np.ndarray = audio_samples if audio_samples is not None else wav_path
                 return self._transcriber.transcribe(
@@ -187,7 +257,23 @@ class AnalysisPipeline:
                     onset=np.zeros(0, dtype=np.float32),
                 )
 
-            _update_combined_progress("audio_features", 0.90, "Audio analysis complete")
+            peak_count = int(np.sum(audio_features.spikes)) if audio_features.spikes.size > 0 else 0
+            peak_ts: str | None = None
+            if peak_count > 0:
+                spike_idxs = np.flatnonzero(audio_features.spikes)
+                if audio_features.rms_db.size >= audio_features.spikes.size:
+                    best_idx = int(spike_idxs[int(np.argmax(audio_features.rms_db[spike_idxs]))])
+                else:
+                    best_idx = int(spike_idxs[0])
+                peak_ts = _fmt_ts(best_idx * audio_features.hop_s)
+            audio_telem: dict[str, Any] = {
+                "subStage": "audio_peaks_detected",
+                "durationSec": round(info.duration, 1),
+                "peakCount": peak_count,
+            }
+            if peak_ts:
+                audio_telem["timestampHint"] = peak_ts
+            _update_combined_progress("audio_features", 0.90, "Audio analysis complete", audio_telem)
 
         # 6. Assemble AnalysisResult and save to cache
         result = AnalysisResult(
@@ -238,16 +324,45 @@ class AnalysisPipeline:
             min_len=eff_min,
             max_len=eff_max,
         )
+        self.emit.progress(
+            "rank",
+            0.90,
+            f"Evaluating {len(candidates)} candidate windows...",
+            telemetry={
+                "subStage": "candidates_generated",
+                "realPercent": 90,
+                "candidateCount": len(candidates),
+                "durationSec": round(result.video.duration, 1),
+            },
+        )
 
         # 3. Score candidates
         self.cancel.raise_if_cancelled()
+
+        def _on_rank_progress(local_frac: float, msg: str = "") -> None:
+            overall = 0.90 + max(0.0, min(1.0, local_frac)) * 0.08
+            telem: dict[str, Any] = {
+                "subStage": "hook_scoring",
+                "realPercent": round(overall * 100, 1),
+                "candidateCount": len(candidates),
+                "durationSec": round(result.video.duration, 1),
+            }
+            m_idx = re.search(r"(\d+)\s*/\s*(\d+)", msg)
+            if m_idx:
+                telem["clipIndex"] = int(m_idx.group(1))
+                telem["totalClips"] = int(m_idx.group(2))
+            ts_hint = _parse_time_hint(msg)
+            if ts_hint:
+                telem["timestampHint"] = ts_hint
+            self.emit.progress("rank", overall, msg, telemetry=telem)
+
         scored = score_candidates(
             candidates=candidates,
             analysis=result,
             settings=self.settings,
             llm=llm,
             cancel=self.cancel,
-            on_progress=self.emit.stage_progress("rank", 0.90, 0.98),
+            on_progress=_on_rank_progress,
             log=self.emit.log_fn(),
         )
 
@@ -269,16 +384,36 @@ class AnalysisPipeline:
             else:
                 reason = "no clips met the selection criteria"
             self.emit.log(f"Zero clips selected: {reason}.", level="info")
-            self.emit.progress("rank", 1.0, "Completed with 0 clips found")
+            self.emit.progress(
+                "rank",
+                1.0,
+                "Completed with 0 clips found",
+                telemetry={"subStage": "ranking_done", "realPercent": 100, "candidateCount": len(candidates), "keptCount": 0},
+            )
             return []
 
-        self.emit.progress("rank", 1.0, f"Found {len(top_clips)} viral clip candidate(s)")
+        self.emit.progress(
+            "rank",
+            1.0,
+            f"Found {len(top_clips)} viral clip candidate(s)",
+            telemetry={
+                "subStage": "candidate_filtered",
+                "realPercent": 100,
+                "candidateCount": len(candidates),
+                "keptCount": len(top_clips),
+            },
+        )
         return top_clips
 
     def run(self, video_path: Path, force: bool = False) -> tuple[AnalysisResult, list[ScoredClip]]:
         """Run full analysis followed by candidate ranking."""
         result = self.analyze(video_path, force=force)
         clips = self.rank(result)
+        if self.cache is not None:
+            try:
+                self.cache.save_clips(result.video.path, result.whisper_model, result.language_hint, clips)
+            except Exception as exc:
+                self.emit.log(f"Warning: Failed to cache clips: {exc}", level="warning")
         return result, clips
 
 

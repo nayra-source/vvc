@@ -51,13 +51,17 @@ def resolve_js_runtime(js_runtime_override: str = "") -> dict[str, Any]:
     which_deno = shutil.which("deno")
     if which_deno:
         candidates.append((which_deno, "system"))
-    for extra in (
-        Path.home() / ".deno" / "bin" / ("deno.exe" if sys.platform.startswith("win") else "deno"),
-        Path("/opt/homebrew/bin/deno"),
-        Path("/usr/local/bin/deno"),
-    ):
+    from vvc.platform_utils import extra_search_dirs, get_app_dirs
+
+    deno_bin = "deno.exe" if sys.platform.startswith("win") else "deno"
+    extra_candidates: list[Path] = [
+        get_app_dirs().bin / deno_bin,
+        Path.home() / ".deno" / "bin" / deno_bin,
+        *(d / deno_bin for d in extra_search_dirs()),
+    ]
+    for extra in extra_candidates:
         if extra.is_file():
-            candidates.append((str(extra), "system"))
+            candidates.append((str(extra), "bundled" if extra.parent == get_app_dirs().bin else "system"))
 
     for cand, source in candidates:
         p = Path(cand)

@@ -4,6 +4,7 @@ import hashlib
 import json
 import shutil
 import tempfile
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from vvc.config import PIPELINE_VERSION
 from vvc.models import (
     AnalysisResult,
     AudioFeatures,
+    ScoredClip,
     Segment,
     Transcript,
     VideoInfo,
@@ -227,12 +229,249 @@ class AnalysisCache:
             )
 
             if target_dir.exists():
+                existing_clips = target_dir / "clips.json"
+                if existing_clips.is_file():
+                    shutil.copy2(existing_clips, temp_dir / "clips.json")
                 shutil.rmtree(target_dir, ignore_errors=True)
 
             temp_dir.replace(target_dir)
+            self.purge_stale_versions()
         except Exception:
             shutil.rmtree(temp_dir, ignore_errors=True)
             raise
+
+    def has_stale_version(self, video: Path) -> bool:
+        """Return True if an older-pipeline-version cache entry exists for this video."""
+        resolved = str(video.resolve())
+        for entry in self._analysis_dir.iterdir():
+            if not entry.is_dir():
+                continue
+            meta_path = entry / "meta.json"
+            if not meta_path.is_file():
+                continue
+            try:
+                meta_raw = json.loads(meta_path.read_text(encoding="utf-8"))
+                if (
+                    isinstance(meta_raw, dict)
+                    and meta_raw.get("pipeline_version") != PIPELINE_VERSION
+                    and isinstance(meta_raw.get("video"), dict)
+                    and meta_raw["video"].get("path") == resolved
+                ):
+                    return True
+            except Exception:
+                continue
+        return False
+
+    def purge_stale_versions(self) -> int:
+        """Delete cached analysis directories from older PIPELINE_VERSIONs."""
+        removed = 0
+        for entry in self._analysis_dir.iterdir():
+            if not entry.is_dir():
+                continue
+            meta_path = entry / "meta.json"
+            if not meta_path.is_file():
+                continue
+            try:
+                meta_raw = json.loads(meta_path.read_text(encoding="utf-8"))
+                if isinstance(meta_raw, dict) and meta_raw.get("pipeline_version") != PIPELINE_VERSION:
+                    shutil.rmtree(entry, ignore_errors=True)
+                    removed += 1
+            except Exception:
+                continue
+        return removed
+
+    def save_clips(
+        self,
+        video: Path,
+        whisper_model: str,
+        language: str | None,
+        clips: list[ScoredClip],
+    ) -> None:
+        """Persist ranked/edited ScoredClip list alongside a cached AnalysisResult."""
+        entry_dir = self._analysis_dir / self.key(video, whisper_model, language)
+        if not entry_dir.is_dir():
+            return
+        payload = [asdict(c) for c in clips]
+        tmp_path = entry_dir / "clips.json.tmp"
+        dst_path = entry_dir / "clips.json"
+        tmp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        tmp_path.replace(dst_path)
+
+    def _load_clips_from_dir(self, entry_dir: Path) -> list[ScoredClip] | None:
+        clips_path = entry_dir / "clips.json"
+        if not clips_path.is_file():
+            return None
+        try:
+            raw = json.loads(clips_path.read_text(encoding="utf-8"))
+            if not isinstance(raw, list):
+                return None
+            out: list[ScoredClip] = []
+            for item in raw:
+                if not isinstance(item, dict):
+                    continue
+                out.append(
+                    ScoredClip(
+                        id=int(item["id"]),
+                        rank=int(item["rank"]),
+                        start=float(item["start"]),
+                        end=float(item["end"]),
+                        final_score=int(item["final_score"]),
+                        text_score=float(item["text_score"]),
+                        audio_score=float(item["audio_score"]),
+                        visual_score=float(item["visual_score"]),
+                        sentiment=float(item["sentiment"]),
+                        wpm=float(item["wpm"]),
+                        boundary_quality=float(item["boundary_quality"]),
+                        hook_text=str(item["hook_text"]),
+                        text=str(item["text"]),
+                        hook_mode=str(item.get("hook_mode", "heuristic")),
+                        approved=bool(item.get("approved", True)),
+                    )
+                )
+            return out
+        except Exception:
+            return None
+
+    def load_clips(self, video: Path, whisper_model: str, language: str | None) -> list[ScoredClip] | None:
+        """Load persisted clips.json for the given cache key, or None if missing."""
+        entry_dir = self._analysis_dir / self.key(video, whisper_model, language)
+        return self._load_clips_from_dir(entry_dir)
+
+    def load_latest_for_video(
+        self,
+        video: Path,
+        whisper_model: str,
+        language: str | None,
+    ) -> tuple[AnalysisResult, list[ScoredClip] | None] | None:
+        """Load exact cached entry or the newest valid cached entry for the same video file."""
+        exact = self.load(video, whisper_model, language)
+        if exact is not None:
+            return exact, self.load_clips(video, whisper_model, language)
+
+        if not self._analysis_dir.is_dir():
+            return None
+        try:
+            resolved_target = str(video.resolve())
+        except OSError:
+            resolved_target = str(video)
+
+        best_created = -1.0
+        best_dir: Path | None = None
+        best_meta: dict[str, Any] | None = None
+
+        for child in self._analysis_dir.iterdir():
+            if not child.is_dir():
+                continue
+            meta_path = child / "meta.json"
+            npz_path = child / "arrays.npz"
+            if not meta_path.is_file() or not npz_path.is_file():
+                continue
+            try:
+                meta_raw = json.loads(meta_path.read_text(encoding="utf-8"))
+                if not isinstance(meta_raw, dict) or meta_raw.get("pipeline_version") != PIPELINE_VERSION:
+                    continue
+                v_path = str((meta_raw.get("video") or {}).get("path") or "")
+                if not v_path:
+                    continue
+                try:
+                    v_resolved = str(Path(v_path).resolve())
+                except OSError:
+                    v_resolved = v_path
+                if v_resolved != resolved_target:
+                    continue
+                created = float(meta_raw.get("created_at") or 0.0)
+                if created >= best_created:
+                    best_created = created
+                    best_dir = child
+                    best_meta = meta_raw
+            except Exception:
+                continue
+
+        if best_dir is None or best_meta is None:
+            return None
+        try:
+            with np.load(best_dir / "arrays.npz") as npz:
+                arrays = {k: npz[k] for k in npz.files}
+            res = result_from_dict(best_meta, arrays)
+            return res, self._load_clips_from_dir(best_dir)
+        except Exception:
+            return None
+
+    def list_cached_videos(self, limit: int = 12) -> list[dict[str, Any]]:
+        """List previously analyzed videos whose source files still exist, newest first."""
+        if not self._analysis_dir.is_dir():
+            return []
+
+        by_path: dict[str, dict[str, Any]] = {}
+        for child in self._analysis_dir.iterdir():
+            if not child.is_dir():
+                continue
+            meta_path = child / "meta.json"
+            npz_path = child / "arrays.npz"
+            if not meta_path.is_file() or not npz_path.is_file():
+                continue
+            try:
+                meta_raw = json.loads(meta_path.read_text(encoding="utf-8"))
+                if not isinstance(meta_raw, dict) or meta_raw.get("pipeline_version") != PIPELINE_VERSION:
+                    continue
+                v_dict = meta_raw.get("video") or {}
+                v_path_str = str(v_dict.get("path") or "")
+                if not v_path_str:
+                    continue
+                v_path = Path(v_path_str)
+                if not v_path.is_file():
+                    continue
+                resolved = str(v_path.resolve())
+                created = float(meta_raw.get("created_at") or 0.0)
+                prev = by_path.get(resolved)
+                if prev is not None and float(prev["created_at"]) >= created:
+                    continue
+                clips = self._load_clips_from_dir(child)
+                clip_count = len(clips) if clips is not None else 0
+                by_path[resolved] = {
+                    "path": str(v_path),
+                    "title": v_path.stem.replace("_", " ").replace("-", " ").strip() or v_path.name,
+                    "duration": float(v_dict.get("duration") or 0.0),
+                    "clip_count": clip_count,
+                    "created_at": created,
+                }
+            except Exception:
+                continue
+
+        items = sorted(by_path.values(), key=lambda x: float(x["created_at"]), reverse=True)
+        return items[: max(1, limit)]
+
+    def delete_video(self, video: Path) -> int:
+        """Delete all cached analysis entries for the given video path. Returns removed count."""
+        if not self._analysis_dir.is_dir():
+            return 0
+        try:
+            target_resolved = str(video.resolve())
+        except OSError:
+            target_resolved = str(video)
+
+        removed = 0
+        for child in self._analysis_dir.iterdir():
+            if not child.is_dir():
+                continue
+            meta_path = child / "meta.json"
+            if not meta_path.is_file():
+                continue
+            try:
+                meta_raw = json.loads(meta_path.read_text(encoding="utf-8"))
+                v_path = str((meta_raw.get("video") or {}).get("path") or "")
+                if not v_path:
+                    continue
+                try:
+                    v_resolved = str(Path(v_path).resolve())
+                except OSError:
+                    v_resolved = v_path
+                if v_resolved == target_resolved:
+                    shutil.rmtree(child, ignore_errors=True)
+                    removed += 1
+            except Exception:
+                continue
+        return removed
 
     def clear_all(self) -> int:
         """Alias for clear(). Remove all cached analysis entries."""

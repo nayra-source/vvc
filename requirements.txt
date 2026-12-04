@@ -1,9 +1,9 @@
-# Python 3.10 - 3.12.  FFmpeg + ffprobe must be installed separately (see README).
-customtkinter>=5.2.2,<6
+# Python 3.10 - 3.12.  FFmpeg + ffprobe are auto-provisioned on first run if not on PATH.
 Pillow>=10.0,<13
 numpy>=1.24,<2.6
 scipy>=1.10,<2
 opencv-python-headless>=4.8,<5
+torch>=2.0
 faster-whisper>=1.0.3,<2
 mlx-whisper>=0.4.0; sys_platform == "darwin" and platform_machine == "arm64"
 requests>=2.31,<3

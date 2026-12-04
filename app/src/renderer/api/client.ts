@@ -1,8 +1,10 @@
 import type {
+  AnalysisResultSummary,
   AppInitResult,
   AppSettings,
   BridgeEvent,
   BridgeStatus,
+  CachedVideoEntry,
   CaptionEventsResult,
   CaptionStyle,
   DownloadEngineStatus,
@@ -157,6 +159,43 @@ export const client = {
     return raw as { task_id: string };
   },
 
+  async analysisIsCached(path: string): Promise<boolean> {
+    try {
+      const raw = await getBridgeApi().bridgeCall('analysis.is_cached', { path });
+      return isRecord(raw) && raw.cached === true;
+    } catch {
+      return false;
+    }
+  },
+
+  async analysisListCached(): Promise<CachedVideoEntry[]> {
+    try {
+      const raw = await getBridgeApi().bridgeCall('analysis.list_cached');
+      if (!isRecord(raw) || !Array.isArray(raw.items)) {
+        return [];
+      }
+      return raw.items as CachedVideoEntry[];
+    } catch {
+      return [];
+    }
+  },
+
+  async analysisLoadCached(path: string): Promise<{
+    video: VideoInfo;
+    analysis: AnalysisResultSummary;
+    clips: ScoredClip[];
+  }> {
+    const raw = await getBridgeApi().bridgeCall('analysis.load_cached', { path });
+    if (!isRecord(raw) || !isRecord(raw.video) || !isRecord(raw.analysis) || !Array.isArray(raw.clips)) {
+      throw new Error('Could not load cached analysis');
+    }
+    return raw as unknown as {
+      video: VideoInfo;
+      analysis: AnalysisResultSummary;
+      clips: ScoredClip[];
+    };
+  },
+
   async analysisRank(): Promise<{ task_id: string }> {
     const raw = await getBridgeApi().bridgeCall('analysis.rank');
     if (!isRecord(raw) || typeof raw.task_id !== 'string') {
@@ -185,6 +224,14 @@ export const client = {
     const raw = await getBridgeApi().bridgeCall('cache.clear');
     if (!isRecord(raw) || typeof raw.removed !== 'number') {
       throw new Error('Invalid cache.clear payload');
+    }
+    return raw as { removed: number; size_bytes: number };
+  },
+
+  async cacheDeleteVideo(path: string): Promise<{ removed: number; size_bytes: number }> {
+    const raw = await getBridgeApi().bridgeCall('cache.delete_video', { path });
+    if (!isRecord(raw) || typeof raw.removed !== 'number') {
+      throw new Error('Invalid cache.delete_video payload');
     }
     return raw as { removed: number; size_bytes: number };
   },
@@ -287,6 +334,14 @@ export const client = {
     await getBridgeApi().bridgeCall('preview.play_external', { path, start, end });
   },
 
+  async assetsEnsure(opts?: { whisper_model?: string; include_deno?: boolean }): Promise<{ task_id: string }> {
+    const raw = await getBridgeApi().bridgeCall('assets.ensure', opts ?? {});
+    if (!isRecord(raw) || typeof raw.task_id !== 'string') {
+      throw new Error('Invalid assets.ensure payload');
+    }
+    return raw as { task_id: string };
+  },
+
   async frameGet(params: {
     path: string;
     t: number;
@@ -351,6 +406,17 @@ export const client = {
       return { data_url: '', width: 0, height: 0 };
     }
     return raw as { data_url: string; width: number; height: number };
+  },
+
+  async captionsRetranscribe(language: string | null): Promise<{ language: string; updated: boolean }> {
+    const raw = await getBridgeApi().bridgeCall('captions.retranscribe', { language });
+    if (!isRecord(raw)) {
+      return { language: language ?? 'auto', updated: false };
+    }
+    return {
+      language: typeof raw.language === 'string' ? raw.language : (language ?? 'auto'),
+      updated: Boolean(raw.updated),
+    };
   },
 
   async exportStart(

@@ -2,18 +2,18 @@
   <img src="./assets/vvc-emblem.svg" alt="Viral Video Clipper logo" width="120">
 </p>
 
-<h1 align="center">Viral Video Clipper</h1>
+<h1 align="center">Viral Video Clipper (v1.3.1)</h1>
 
 <p align="center">
   <strong>Turn long videos into short, ready-to-post vertical clips. Automatically, and entirely on your own computer.</strong>
 </p>
 
 <p align="center">
-  <a href="#get-started">Get started</a> ·
-  <a href="#quick-start-add-video--creating--export">Quick start</a> ·
+  <a href="#install--run-on-each-os">Install & Run</a> ·
+  <a href="#upgrading--breaking-changes-v130">Upgrading</a> ·
   <a href="#how-the-automation-works">How it works</a> ·
-  <a href="#troubleshooting">Troubleshooting</a> ·
-  <a href="#for-developers">For developers</a>
+  <a href="#build-from-source">Build from source</a> ·
+  <a href="#troubleshooting">Troubleshooting</a>
 </p>
 
 ---
@@ -25,98 +25,72 @@ Everything runs **100% locally**. Your videos are never uploaded anywhere, and t
 | | |
 |---|---|
 | **Works on** | macOS (`arm64`), Windows (`x64`), and Linux (`x64`) |
-| **Ready-to-run app** | macOS (`.dmg` / `.zip`), Windows (`.exe` NSIS), Linux (`.AppImage`) |
-| **Run from source** | macOS, Windows, and Linux |
+| **Installers** | macOS (`.dmg` / `.zip`), Windows (`.exe` NSIS), Linux (`.AppImage`) |
 | **Cost** | Free. No account or login |
-| **Internet** | Only needed for **Paste link** downloads (models & tools are bundled) |
+| **Internet** | Needed once on first run if any runtime tool/model is downloaded, and for **Paste link** downloads; offline thereafter |
 
 ---
 
-## Get started
+## Install & Run on Each OS
 
-| You want... | Use |
-|---|---|
-| The quickest start, no terminal needed | [Option A: Download the app](#option-a-download-the-app) |
-| To run from source or contribute | [Option B: Run from source (macOS, Windows, Linux)](#option-b-run-from-source-macos-windows-linux) |
+### macOS (Apple Silicon)
+1. **Download:** Grab `vvc-1.3.1-macos-arm64.dmg` (or `.zip`) from [**GitHub Releases**](https://github.com/nayra-source/vvc/releases/latest).
+2. **Install & Launch:** Open the `.dmg` and drag **Viral Video Clipper** to **Applications**. On first launch, unsigned/ad-hoc builds trigger Gatekeeper — open **System Settings → Privacy & Security** and click **Open Anyway** once.
+3. **First-Run Auto-Setup:** VVC checks for FFmpeg, Deno, YuNet, Light-ASD, and Whisper `base` in your per-user app-data folder (`~/Library/Application Support/ViralVideoClipper`). Any missing component is downloaded automatically once with a *"Getting things ready…"* progress bar; subsequent runs work completely offline.
+4. **Create Clips (3 Steps):**
+   - **Step 1 — Add video:** Drag & drop a video file (`Cmd+O`), pick a recent video, or paste a public URL (`Cmd+Shift+D`). Click **Create my clips**.
+   - **Step 2 — Creating:** Wait while VVC transcribes speech, tracks speakers, and ranks moments. It advances automatically at 100%.
+   - **Step 3 — Export:** Play any clip inline directly inside its card (`Space` toggles play/pause; only one plays at a time), adjust **Trim**, click **Customize captions** for colors/position, **Delete** (+ **Undo**) unwanted clips, and click **Export N clips**.
+5. **Storage Locations:**
+   - **Exports:** `~/Movies/Viral Clips` (or the folder you pick)
+   - **App Data & Models:** `~/Library/Application Support/ViralVideoClipper/`
+   - **Cache & Logs:** `~/Library/Caches/ViralVideoClipper/` and `~/Library/Logs/ViralVideoClipper/`
+6. **Troubleshooting & Cache Reset:** If offline on first run, connect to the internet and click **Retry setup**. To reset cached analyses/models, delete `~/Library/Caches/ViralVideoClipper/`.
 
-### Option A: Download the app
+### Windows (64-bit)
+1. **Download:** Grab `vvc-1.3.1-windows-x64.exe` from [**GitHub Releases**](https://github.com/nayra-source/vvc/releases/latest).
+2. **Install & Launch:** Run the installer. If Windows SmartScreen displays *"Windows protected your PC"*, click **More info** → **Run anyway**.
+3. **First-Run Auto-Setup:** Missing runtime tools or AI models are automatically downloaded into `%APPDATA%\ViralVideoClipper` on first use; subsequent runs work offline from cache.
+4. **Create Clips (3 Steps):** Same 3-step workflow (`Ctrl+O` to open, `Ctrl+Shift+D` for link, `Space` to play/pause inline card previews, `Ctrl+1/2/3` to switch steps).
+5. **Storage Locations:**
+   - **Exports:** `%USERPROFILE%\Videos\Viral Clips` (`.mp4` default)
+   - **App Data & Models:** `%APPDATA%\ViralVideoClipper\`
+   - **Cache & Logs:** `%LOCALAPPDATA%\ViralVideoClipper\Cache\` and `%LOCALAPPDATA%\ViralVideoClipper\Logs\`
+6. **Troubleshooting & Cache Reset:** If antivirus quarantines `vvc-bridge.exe` or downloaded binaries, allow-list `%APPDATA%\ViralVideoClipper`. To reset cache, delete `%LOCALAPPDATA%\ViralVideoClipper\Cache\`.
 
-Nothing else to install — Python, FFmpeg, Deno, YuNet (`.onnx`), and the Whisper `base` speech model are bundled in the installer.
-
-Download the latest release from [**Releases**](https://github.com/nayra-source/vvc/releases/latest):
-
-| System | Installer | Requirements |
-|---|---|---|
-| **macOS** (Apple Silicon) | `vvc-1.3.1-macos-arm64.dmg` | macOS 14 (Sonoma) or newer, Apple Silicon (M1–M4) |
-| **Windows** | `vvc-1.3.1-windows-x64.exe` | Windows 10 or newer (64-bit) |
-| **Linux** | `vvc-1.3.1-linux-x64.AppImage` | 64-bit distro with glibc 2.31+ (Ubuntu 20.04+, Fedora 33+, etc.) |
-
-<details>
-<summary><strong>First-launch OS notes (macOS Gatekeeper, Windows SmartScreen, Linux AppImage)</strong></summary>
-
-- **macOS:** Unsigned/ad-hoc builds trigger a Gatekeeper notice on first launch. Open **System Settings → Privacy & Security** and click **Open Anyway** once.
-- **Windows:** SmartScreen may show *"Windows protected your PC"*. Click **More info** → **Run anyway**.
-- **Linux:** Run `chmod +x vvc-*-linux-x64.AppImage && ./vvc-*-linux-x64.AppImage` (pass `--no-sandbox` if your kernel restricts Electron's SUID sandbox).
-
-</details>
-
-### Option B: Run from source (macOS, Windows, Linux)
-
-#### 1. Install prerequisites
-
-You need **Git**, **Python 3.10–3.12** (3.12 recommended), **Node.js 20+**, and **FFmpeg** (`ffmpeg` + `ffprobe`).
-
-| System | Command |
-|---|---|
-| **macOS** (Homebrew) | `brew install git ffmpeg python@3.12 node` |
-| **Windows** (PowerShell) | `winget install Git.Git Gyan.FFmpeg Python.Python.3.12 OpenJS.NodeJS.LTS` |
-| **Ubuntu / Debian** | `sudo apt update && sudo apt install git ffmpeg python3 python3-venv python3-pip nodejs npm libgl1 libglib2.0-0` |
-
-#### 2. Clone and install dependencies
-
-```bash
-git clone https://github.com/nayra-source/vvc.git
-cd vvc
-
-# Python environment
-python3 -m venv .venv
-source .venv/bin/activate        # Windows PowerShell: .venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-
-# Electron + TypeScript UI
-cd app
-npm install
-npm run build
-```
-
-#### 3. Check it worked & launch
-
-```bash
-# From repo root (with .venv active)
-python main.py --self-test
-
-# Launch the desktop app
-cd app && npx electron dist/main/main.js
-```
+### Linux (`x64`)
+1. **Download:** Grab `vvc-1.3.1-linux-x64.AppImage` from [**GitHub Releases**](https://github.com/nayra-source/vvc/releases/latest).
+2. **Install & Launch:**
+   ```bash
+   chmod +x vvc-1.3.1-linux-x64.AppImage
+   ./vvc-1.3.1-linux-x64.AppImage
+   ```
+   *(Pass `--no-sandbox` if your kernel restricts Electron's SUID sandbox.)*
+3. **First-Run Auto-Setup:** Any missing tools/models are automatically downloaded into `~/.local/share/ViralVideoClipper` once; offline runs work from cache afterward.
+4. **Create Clips (3 Steps):** Same 3-step workflow (`Ctrl+O`, `Ctrl+Shift+D`, `Space`, `Ctrl+1/2/3`).
+5. **Storage Locations:**
+   - **Exports:** `~/Videos/Viral Clips` (`.mp4` default)
+   - **App Data & Models:** `~/.local/share/ViralVideoClipper/`
+   - **Cache & Logs:** `~/.cache/ViralVideoClipper/` and `~/.local/state/ViralVideoClipper/`
+6. **Troubleshooting & Cache Reset:** If no GPU/VA-API render node is available, VVC automatically falls back to software `libx264`. To reset cache, run `rm -rf ~/.cache/ViralVideoClipper`.
 
 ---
 
-## Quick start (`Add video` → `Creating` → `Export`)
+## Upgrading & Breaking Changes (v1.3.1)
 
-1. **Add video:** Drag and drop a video file (`.mp4`, `.mov`, `.mkv`, `.avi`, `.webm`, etc.), click the drop zone to browse (`Cmd/Ctrl+O`), pick from **Recent videos**, or paste a public URL and click **Download** (choose quality and save location). Click **Create my clips**.
-2. **Creating:** VVC automatically transcribes speech, tracks faces/people, scores candidate moments, and selects the best clips. When progress reaches `100%`, it advances automatically after a short pause.
-3. **Export:** Preview each clip in the phone frame (`Space` to play/pause), toggle selection checkboxes, adjust start/end times with **Trim**, remove unwanted clips with **Delete** (+ **Undo**), or click **Customize captions** to change position and colors. Click **Download N clips** to save directly to your `Viral Clips` folder (`~/Movies/Viral Clips` on macOS, `Videos\Viral Clips` on Windows, `~/Videos/Viral Clips` on Linux).
+- **`PIPELINE_VERSION` 1 → 2:** Analysis caches created by v1.x are automatically invalidated and purged on next save. Previously analyzed videos show *"Re-analyzing (app updated)..."* on first run and will take full analysis time once.
+- **`ExportSettings.speaker_focus` (`bool = True`):** Smart Speaker Focus (Light-ASD active-speaker reframing) is now enabled by default. Old saved settings files load safely with `speaker_focus = True`, and you can toggle it anytime on the Export screen.
+- **Legacy Tk GUI Removed from Dependencies:** `customtkinter` has been removed from `requirements.txt` and `pyproject.toml`. The Electron + TypeScript UI is the sole supported desktop frontend.
 
 ---
 
-## Features
+## Supported OS & Verification Matrix
 
-- **Zero-config smart clip selection:** Automatically chooses clip count and natural sentence-aligned lengths (typically 15–60s) based on video duration and score distribution.
-- **Automatic vertical reframing:** Tracks speakers across frames, holds steady during still moments, pans smoothly without jitter, resets cleanly on shot cuts and speaker switches, and crops with sub-pixel precision (`cv2.warpAffine`).
-- **Word-highlighted captions:** Burns clean white captions with yellow active-word highlights by default, with a live **Customize captions** preview dialog.
-- **Cut-and-join:** Automatically trims long silent gaps (`>= 1.5s`) between words inside a clip while keeping audio and video synchronized.
-- **OS-aware high-quality export:** Exports `.mov` on macOS and `.mp4` on Windows/Linux using hardware acceleration (`h264_videotoolbox`, `h264_nvenc`, `h264_qsv`, `h264_amf`, `h264_vaapi`) with automatic `libx264` fallback.
-- **Optional local AI (Ollama):** Automatically uses an installed local Ollama model if running on `localhost:11434`, and silently falls back to heuristic scoring if unavailable.
+| Platform | Architecture | Build & Unit Tests | Clean Auto-Provisioning (`smoke-clean`) | Hardware Encoder |
+|---|---|---|---|---|
+| **macOS** | `arm64` | Verified locally & via CI | Verified locally (`smoke_clean.py`) & via CI | `h264_videotoolbox` (local/CI `libx264` fallback) |
+| **Windows** | `x64` | Verified via CI (`windows-latest`) | Verified via CI (`smoke-clean`) | `h264_nvenc` / `qsv` / `amf` (CI has no GPU; `libx264` verified) |
+| **Linux** | `x64` | Verified via CI (`ubuntu-latest`) | Verified via CI (`smoke-clean`) | `h264_vaapi` / `nvenc` / `qsv` (CI has no GPU; `libx264` verified) |
 
 ---
 
@@ -124,130 +98,90 @@ cd app && npx electron dist/main/main.js
 
 ```mermaid
 flowchart LR
-    A["Add video (File or Link)"] --> B["yt-dlp + FFmpeg 16kHz WAV"]
+    A["Add video (File or Link)"] --> B["Asset Provisioner + 16kHz WAV"]
     B --> C["Parallel Analysis"]
     C --> D["Speech: faster-whisper / mlx-whisper"]
-    C --> E["Visual: YuNet + HOG + Tracker"]
+    C --> E["Visual: YuNet / Haar + Tracker"]
     D --> F["Audio Energy & Silence Gaps"]
     E --> F
     F --> G["Blended Scoring + Adaptive Selection"]
-    G --> H["Export: Camera Path + Sub-pixel Warp + Captions"]
+    G --> H["Export: Light-ASD / Camera Path + Sub-pixel Warp + Captions"]
 ```
 
-### 1. Speech & Visual Analysis
-- **Audio & Speech:** FFmpeg extracts a 16 kHz mono WAV once; `load_wav_mono` decodes it into a shared `float32` array passed to both transcription and audio energy analysis. On Apple Silicon (`darwin/arm64`), `MlxWhisperTranscriber` runs on Metal GPU/ANE when `mlx-whisper` is installed; on Windows, Linux, and Intel Macs (and as fallback), `FasterWhisperTranscriber` uses `BatchedInferencePipeline` (`cuda` `float16` or CPU `int8` with thread budgeting) and a process-level `_MODEL_CACHE`.
-- **Visual Tracking (`analyze_visual`):** Samples downscaled `640px` frames every 2–3 frames (`~10 Hz`), detects faces and 5-point landmarks via OpenCV **YuNet** (falling back to Haar cascade or built-in **HOG** person detection on wide shots), tracks IDs across frames with `PersonTracker`, and picks the active subject via `SubjectSelector` (1.5s minimum dwell, 0.5s confirmation, hard-cut reset on distant speaker switches).
-
-### 2. Scoring & Adaptive Clip Selection
-Each sentence-aligned candidate (`vvc/analysis/candidates.py`) is scored (`vvc/analysis/scoring.py`) using constants in `vvc/config.py`:
-- **Text / Hook (`WEIGHT_TEXT = 0.40`):** Opening hook strength, power words, questions, VADER sentiment, and speaking pace (WPM) — optionally blended with local Ollama LLM rating if Ollama is running.
-- **Audio (`WEIGHT_AUDIO = 0.35`):** RMS energy dynamics, loudness spikes, and spectral-flux onset.
-- **Visual (`WEIGHT_VISUAL = 0.25`):** Motion intensity and face presence.
-- **Boundary Bonus (`BOUNDARY_BONUS = 0.08`):** Rewards clean sentence/pause starts and ends.
-
-`select_adaptive_clips()` applies non-maximum suppression (`max_overlap = 0.25`), caps count by video length, and filters with an adaptive score floor (`max(25, 0.65 * best_score)`), always returning at least 1 clip when candidates exist.
-
-### 3. Camera Path Planning & Sub-Pixel Export
-- **Camera Path (`vvc/media/camera_path.py`):** Per shot (resetting at scene cuts, speaker-switch cuts, and `trim_silence.py` join points), `plan_path()` interpolates short gaps, applies a dead zone (`dz_frac = 0.06`), smooths pan (`sigma_s = 0.45s`) and zoom (`2×` slower, `z_max = 1.6`), and keeps eyes in the upper third (`cy + 0.10 * ch`) within source bounds.
-- **Sub-Pixel Rendering (`vvc/media/reframe_render.py`):** Streams constant-rate frames from FFmpeg, applies `cv2.warpAffine(..., INTER_CUBIC)` for shimmer-free sub-pixel crops, burns `.ass` captions (`libass`) when available, and pipes to the best hardware encoder (or `libx264` fallback).
-- **Caching (`vvc/core/cache.py`):** `AnalysisCache` (`PIPELINE_VERSION = 2`) caches transcripts, audio features, visual tracks, and cuts by `(resolved_path, size, mtime_ns, whisper_model, language)`. Re-opening the same video skips expensive analysis automatically.
-
-### 4. Under the Hood & Release Automation
-- **IPC:** Electron Main (`app/src/main/bridgeProcess.ts`) manages the Python sidecar (`bridge/server.py` / `vvc-bridge`) over newline-delimited JSON-RPC 2.0 on `stdin`/`stdout` (with `sys.stdout` redirected to `sys.stderr` so library logs never corrupt protocol messages).
-- **Releases:** Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) on `macos-latest` (`arm64`), `windows-latest` (`x64`), and `ubuntu-22.04` (`x64`) — compiling `vvc-bridge` with **Nuitka**, bundling FFmpeg, Deno, YuNet `.onnx`, and Whisper `base`, and packaging installers via `electron-builder`.
-- **Known Limits:** Public URLs only (no login cookies or DRM bypass). Windows and Linux packaged installers are built via CI and have not been runtime-tested on local Windows/Linux hardware in this environment.
+- **Zero-Download Asset Provisioner (`vvc/core/assets.py`):** Provisions `ffmpeg`, `ffprobe`, `deno`, YuNet ONNX, Light-ASD weights, and Whisper models into per-user app-data directories (`platformdirs`) using HTTPS-only pinned URLs, SHA-256 verification, Range resume, retries, and atomic renames. Gracefully degrades YuNet → Haar and Light-ASD → visual reframing with a visible UI notice if offline.
+- **IPC Architecture:** Electron Main (`app/src/main/bridgeProcess.ts`) → Preload (`app/src/preload/preload.ts`) → JSON-RPC 2.0 stdio sidecar (`bridge/server.py` / PyInstaller `vvc-bridge`) → `vvc` Python engine.
+- **OS Defaults:** `.mov` on macOS, `.mp4` on Windows and Linux.
+- **Keyboard Shortcuts:** `Cmd/Ctrl+O` (Open video), `Cmd/Ctrl+Shift+D` (Paste link), `Cmd/Ctrl+1/2/3` (Switch step), `Space` (Play/Pause focused card preview), `Escape` (Cancel active task).
 
 ---
 
-## Keyboard shortcuts
+## Build from source
 
-| Shortcut | Action | Screen |
-|---|---|---|
-| `Cmd+O` (macOS) / `Ctrl+O` (Windows/Linux) | Open local video file | Add video |
-| `Enter` | Open Download dialog for pasted URL | Add video |
-| `Space` | Play / Pause clip preview | Export |
-| `Escape` | Cancel active download, analysis, or export | Any |
+### Prerequisites
+- **Git**, **Python 3.10–3.12** (3.12 recommended), **Node.js 20+**
+- Optional (auto-provisioned at runtime if omitted): **FFmpeg** (`ffmpeg` + `ffprobe`)
 
----
+### macOS / Linux
+```bash
+git clone https://github.com/nayra-source/vvc.git
+cd vvc
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cd app && npm ci && npm run build
+npx electron dist/main/main.js
+```
 
-## Privacy, data & uninstall
+### Windows (PowerShell)
+```powershell
+git clone https://github.com/nayra-source/vvc.git
+cd vvc
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+cd app; npm ci; npm run build
+npx electron dist/main/main.js
+```
 
-- **App data & cache:** Stored locally in your OS standard user config/cache/log directories (`platformdirs` `ViralVideoClipper`, e.g., `~/Library/Application Support/ViralVideoClipper` and `~/Library/Caches/ViralVideoClipper` on macOS).
-- **Uninstall:** Delete the app (`.app` / Windows uninstaller / `.AppImage`) and optionally remove the `ViralVideoClipper` config/cache folders.
+### Run checks & tests
+```bash
+# Frontend
+cd app
+npm run typecheck && npm run lint && npm run build
+npm run check:contrast && npm run check:palette
+npm run test:e2e
+
+# Backend (from repo root)
+.venv/bin/python -m unittest discover -s tests -v
+.venv/bin/python -m bridge.server --self-test
+.venv/bin/python tools/smoke_clean.py --python .venv/bin/python
+```
 
 ---
 
 ## Troubleshooting
 
-- **Missing FFmpeg or Python errors:** Run `python main.py --self-test` from source to inspect detected binaries and packages.
-- **Video download fails:** Only public, non-DRM URLs are supported. Verify your network connection and click **Retry** in the Download dialog.
+- **Offline on first run:** Connect to the internet and click **Retry setup** on the *"First-time setup paused"* banner.
+- **Low disk space:** Ensure at least 1 GB free in your user app-data/cache drive for model weights and temporary preview proxies.
+- **No GPU / hardware encoder:** VVC automatically falls back to software `libx264` if `videotoolbox`, `nvenc`, `qsv`, `amf`, or `vaapi` fails.
 - **Full guide:** See [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md).
 
 ---
 
-## For developers
-
-### Run all checks & tests
-
-```bash
-# Frontend: build, types, lint, contrast, palette, E2E
-cd app
-npm run build
-npm run typecheck
-npm run lint
-npm run check:contrast
-npm run check:palette
-npm run test:e2e
-
-# Backend & Bridge (from repo root with .venv active)
-cd ..
-python -m unittest discover -s tests -p "test_*.py" -q
-python -m unittest discover -s bridge/tests -q
-PYTHONPATH=. python -u bridge/server.py --self-test
-```
-
-### Build releases locally (macOS `arm64`)
-
-```bash
-.venv/bin/python tools/build_release.py
-```
-
-### Project structure
-
-```text
-viral-video-clipper/
-├── app/         Electron + TypeScript UI (dist/, src/, tests/e2e/, assets/)
-├── bridge/      JSON-RPC stdio server connecting UI to Python
-├── vvc/         Analysis, scoring, tracking, reframing, export, download engine
-├── assets/      Shared brand logo (vvc-emblem.svg/.png/.ico/.icns) & YuNet .onnx
-├── packaging/   Installer icons, PyInstaller spec (vvc-bridge.spec), tool manifests
-├── tools/       Release builder, icon generator, FFmpeg/Deno/model fetchers, audits
-├── tests/       Python unit, contract, reframing, and download tests
-├── docs/        Architecture, contracts, design system, baseline, troubleshooting
-└── releases/    Built installers (git-ignored)
-```
-
-### Documentation index
+## Documentation index
 
 | Document | Contents |
 |---|---|
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Module layers and event flow |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Electron → Preload → JSON-RPC bridge → `vvc` engine |
 | [`docs/CONTRACTS.md`](docs/CONTRACTS.md) | Public interfaces between modules |
 | [`bridge/PROTOCOL.md`](bridge/PROTOCOL.md) | JSON-RPC methods and events |
-| [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md) | Design system notes |
+| [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md) | Design system tokens and components |
+| [`docs/INSTALL.md`](docs/INSTALL.md) | Detailed installation notes |
 | [`docs/PACKAGING_MAC_ARM64.md`](docs/PACKAGING_MAC_ARM64.md) | macOS `arm64` packaging & signing guide |
 | [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | Symptom → cause → fix guide |
 | [`app/README.md`](app/README.md) | Electron app development notes |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history |
 
----
-
-## Acknowledgements
-
-Built with [FFmpeg](https://ffmpeg.org), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [mlx-whisper](https://github.com/ml-explore/mlx-examples/tree/main/whisper), [OpenCV](https://opencv.org), [yt-dlp](https://github.com/yt-dlp/yt-dlp), [VADER](https://github.com/cjhutto/vaderSentiment), [Electron](https://www.electronjs.org), and the [Inter](https://rsms.me/inter/) typeface. Third-party notices ship in `THIRD_PARTY_NOTICES.txt`.
-
 ## License
 
 Proprietary Freeware License. Copyright © 2026 Aryan Singh. All rights reserved.
-
-This software is free to download, install and run on personal and commercial devices, with no subscription, login or payment. Modification, reverse-engineering, decompilation, redistribution and derivative works are not permitted without written permission.

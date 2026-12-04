@@ -1,18 +1,37 @@
 import { client, toMediaUrl } from '../api/client';
+import type { CaptionStyle } from '../api/types';
 import { store, type AppStoreState } from '../state/store';
-import { createButton, createCard, createProgressBar, createProgressRing, type ProgressBarHandle, type ProgressRingHandle } from '../ui';
+import { createButton, createCard, createProgressBar, createProgressRing, openConfirmModal, type ProgressBarHandle, type ProgressRingHandle, type ToastManager } from '../ui';
+import { OrganicProgressEngine, type ProgressSnapshot } from '../utils/progressEngine';
 
 let activeRing: ProgressRingHandle | null = null;
 let activeBar: ProgressBarHandle | null = null;
 let activePill: HTMLDivElement | null = null;
-let activeSubtitle: HTMLParagraphElement | null = null;
-let analyzeStartMs: number | null = null;
-let waitTimer: number | null = null;
+let activeHeadline: HTMLHeadingElement | null = null;
+let activeSubtitleText: HTMLSpanElement | null = null;
+let activeEta: HTMLParagraphElement | null = null;
+let progressEngine: OrganicProgressEngine | null = null;
 
-function stopWaitTimer(): void {
-  if (waitTimer !== null) {
-    window.clearInterval(waitTimer);
-    waitTimer = null;
+function stopProgressEngine(): void {
+  progressEngine?.stop();
+  progressEngine = null;
+}
+
+function applyProgressSnapshot(snap: ProgressSnapshot): void {
+  if (activeHeadline && !activeHeadline.isConnected) {
+    stopProgressEngine();
+    return;
+  }
+  activeRing?.setProgress(snap.displayPercent);
+  activeBar?.setProgress(snap.displayPercent);
+  if (activeHeadline) {
+    activeHeadline.textContent = snap.headline;
+  }
+  if (activeSubtitleText) {
+    activeSubtitleText.textContent = snap.detail;
+  }
+  if (activeEta) {
+    activeEta.textContent = snap.etaText;
   }
 }
 
@@ -21,39 +40,6 @@ function fmtDuration(sec: number): string {
   const m = Math.floor(s / 60);
   const rem = s % 60;
   return `${m}:${String(rem).padStart(2, '0')}`;
-}
-
-function getProgressPercent(state: AppStoreState): number {
-  if (state.activeTask) {
-    return Math.max(0, Math.min(100, Math.round(state.activeTask.fraction * 100)));
-  }
-  if (state.analysis !== null) {
-    return 100;
-  }
-  return 0;
-}
-
-function getHumanizedMessage(state: AppStoreState, pct: number): string {
-  if (pct >= 100) {
-    return 'All done! Opening your clips...';
-  }
-  const elapsedS = analyzeStartMs ? (Date.now() - analyzeStartMs) / 1000 : 0;
-  const stage = state.activeTask?.stage ?? '';
-
-  if (elapsedS >= 55) {
-    return 'Almost there — polishing your best moments. Thanks for waiting!';
-  }
-  if (elapsedS >= 30) {
-    return 'Still working on your video — longer videos take a little extra time. Hang tight!';
-  }
-  if (elapsedS >= 12) {
-    if (stage === 'transcribe' || stage === 'visual') {
-      return 'Carefully listening to speech and tracking subjects — this can take a moment...';
-    }
-    return 'Taking a closer look at your video to find the strongest hooks...';
-  }
-
-  return 'Listening for great hooks and highlights';
 }
 
 type StepStatus = 'done' | 'active' | 'pending';
@@ -109,28 +95,153 @@ function renderChecklistItems(pill: HTMLElement, statuses: [StepStatus, StepStat
 }
 
 export function updateAnalyzeProgress(_container: HTMLElement, state: AppStoreState): void {
-  const pct = getProgressPercent(state);
-  activeRing?.setProgress(pct);
-  activeBar?.setProgress(pct);
-  if (activeSubtitle) {
-    activeSubtitle.textContent = getHumanizedMessage(state, pct);
+  const task = state.activeTask;
+  if (!task || task.kind !== 'analyze') {
+    stopProgressEngine();
+    return;
   }
+  progressEngine?.ingest(task.stage, task.fraction, task.eta_s, task.telemetry);
+  const realPct = Math.max(0, Math.min(100, Math.round(task.fraction * 100)));
   if (activePill) {
-    renderChecklistItems(activePill, getChecklistStates(state, pct));
-  }
-  if (pct >= 100) {
-    stopWaitTimer();
+    renderChecklistItems(activePill, getChecklistStates(state, realPct));
   }
 }
 
-export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState): void {
-  stopWaitTimer();
-  if (state.activeTask && analyzeStartMs === null) {
-    analyzeStartMs = Date.now();
-  } else if (!state.activeTask && state.analysis !== null) {
-    analyzeStartMs = null;
-  } else if (analyzeStartMs === null) {
-    analyzeStartMs = Date.now();
+const CREATING_PROGRESS_MESSAGES: readonly string[] = [
+  'Please be patient — nayra-source will be happy with your earnings.',
+  'Hang tight! nayra-source is crafting your viral clips for free.',
+  'Good things take a moment — nayra-source is rooting for your next viral hit.',
+  'Sit back and relax while nayra-source finds your highest-earning moments.',
+  'Almost there — nayra-source built this free tool to help creators grow and earn.',
+];
+
+function pickCreatingProgressMessage(): string {
+  const idx = Math.floor(Math.random() * CREATING_PROGRESS_MESSAGES.length);
+  return CREATING_PROGRESS_MESSAGES[idx] ?? CREATING_PROGRESS_MESSAGES[0]!;
+}
+
+function startAnalysisTask(videoPath: string, force: boolean, toasts?: ToastManager, label = 'Analyzing video…'): void {
+  if (store.getState().activeTask !== null) return;
+  store.update({
+    analysisError: null,
+    activeTask: {
+      kind: 'analyze',
+      stage: 'probe',
+      fraction: 0,
+      message: 'Starting analysis…',
+      eta_s: null,
+    },
+    statusMessage: label,
+  });
+  void client.analysisStart(videoPath, force).catch((err) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    store.update({ activeTask: null, analysisError: msg, statusMessage: 'Analysis failed' });
+    toasts?.show(`Could not start analysis: ${msg}`, 'danger');
+  });
+}
+
+const CAPTION_PRESETS: ReadonlyArray<{
+  id: string;
+  label: string;
+  captions: boolean;
+  primary: string;
+  highlight: string;
+  position: string;
+}> = [
+    { id: 'classic-gold', label: 'Classic Gold', captions: true, primary: '#FFFFFF', highlight: '#FFD400', position: 'bottom' },
+    { id: 'electric-cyan', label: 'Electric Cyan', captions: true, primary: '#FFFFFF', highlight: '#00E5FF', position: 'bottom' },
+    { id: 'coral-pop', label: 'Coral Pop', captions: true, primary: '#FFFFFF', highlight: '#E5614A', position: 'middle' },
+    { id: 'clean-white', label: 'Clean White', captions: true, primary: '#FFFFFF', highlight: '#FFFFFF', position: 'bottom' },
+    { id: 'none', label: 'No Captions', captions: false, primary: '#FFFFFF', highlight: '#FFD400', position: 'bottom' },
+  ];
+
+const CAPTION_LANGUAGES: ReadonlyArray<{ value: string; label: string }> = [
+  { value: 'en', label: 'English' },
+  { value: 'auto', label: 'Auto-detect' },
+  { value: 'es', label: 'Spanish' },
+  { value: 'fr', label: 'French' },
+  { value: 'de', label: 'German' },
+  { value: 'pt', label: 'Portuguese' },
+  { value: 'it', label: 'Italian' },
+  { value: 'hi', label: 'Hindi' },
+  { value: 'ja', label: 'Japanese' },
+  { value: 'ko', label: 'Korean' },
+  { value: 'zh', label: 'Chinese' },
+  { value: 'ar', label: 'Arabic' },
+  { value: 'ru', label: 'Russian' },
+];
+
+const DEFAULT_PREVIEW_WORDS: readonly string[] = ['WAIT', 'UNTIL', 'YOU', 'SEE', 'THIS'];
+
+const PREVIEW_WORDS_BY_LANG: Record<string, readonly string[]> = {
+  en: DEFAULT_PREVIEW_WORDS,
+  auto: DEFAULT_PREVIEW_WORDS,
+  es: ['ESPERA', 'HASTA', 'VER', 'ESTO'],
+  fr: ['ATTENDS', 'DE', 'VOIR', 'ÇA'],
+  de: ['WARTE', 'BIS', 'DU', 'DAS', 'SIEHST'],
+  pt: ['ESPERE', 'ATÉ', 'VER', 'ISSO'],
+  it: ['ASPETTA', 'DI', 'VEDERE', 'QUESTO'],
+  hi: ['रुको', 'ज़रा', 'यह', 'देखो'],
+  ja: ['これ', 'を', '見て', 'みて'],
+  ko: ['이걸', '꼭', '보세요'],
+  zh: ['等等', '你看', '这个'],
+  ar: ['انتظر', 'حتى', 'ترى', 'هذا'],
+  ru: ['ПОДОЖДИ', 'ПОКА', 'УВИДИШЬ', 'ЭТО'],
+};
+
+function getPreviewWords(langCode: string): readonly string[] {
+  return PREVIEW_WORDS_BY_LANG[langCode] ?? DEFAULT_PREVIEW_WORDS;
+}
+
+function normalizeLangForStore(value: string): string | null {
+  return value === 'auto' ? null : value;
+}
+
+function normalizeLangForSelect(value: string | null | undefined): string {
+  if (value === null) return 'auto';
+  if (!value) return 'en';
+  return value;
+}
+
+const configSyncMap = new WeakMap<HTMLElement, (state: AppStoreState) => void>();
+let pendingSettingsTimer: number | null = null;
+let pendingSettingsFlushFn: (() => Promise<void>) | null = null;
+
+export async function flushAnalyzeCaptionSettings(): Promise<void> {
+  if (pendingSettingsTimer !== null) {
+    window.clearTimeout(pendingSettingsTimer);
+    pendingSettingsTimer = null;
+  }
+  const fn = pendingSettingsFlushFn;
+  pendingSettingsFlushFn = null;
+  if (fn) {
+    await fn();
+  }
+}
+
+export function syncAnalyzeCaptionConfig(container: HTMLElement, state: AppStoreState): boolean {
+  const card = container.querySelector<HTMLElement>('.creating-card--config');
+  if (!card || !state.video || card.dataset.videoPath !== state.video.path) {
+    return false;
+  }
+  const video = card.querySelector<HTMLVideoElement>('video.creating-thumb__video');
+  if (video && state.videoThumbPath) {
+    const nextPoster = toMediaUrl(state.videoThumbPath);
+    if (video.poster !== nextPoster) {
+      video.poster = nextPoster;
+    }
+  }
+  const syncFn = configSyncMap.get(card);
+  syncFn?.(state);
+  return true;
+}
+
+export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState, toasts?: ToastManager): void {
+  const isAnalyzing = state.activeTask?.kind === 'analyze';
+  const isComplete = !isAnalyzing && state.analysis !== null;
+
+  if (!isAnalyzing) {
+    stopProgressEngine();
   }
 
   const screen = document.createElement('div');
@@ -158,74 +269,614 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
     const name = (state.video.path.split(/[/\\]/).pop() ?? state.video.path).replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
     caption.textContent = `${name} - ${fmtDuration(state.video.duration)}`;
   } else {
-    caption.textContent = 'Selected video';
+    caption.textContent = 'No video selected';
   }
   thumbOverlay.appendChild(caption);
   thumbWrap.appendChild(thumbOverlay);
 
-  // Right column — progress
+  // Right column
   const rightCol = document.createElement('div');
   rightCol.className = 'creating-progress-col';
 
-  const pct = getProgressPercent(state);
-  activeRing = createProgressRing(pct);
+  if (isAnalyzing) {
+    if (!progressEngine || !progressEngine.isRunning()) {
+      progressEngine = new OrganicProgressEngine(applyProgressSnapshot);
+      progressEngine.start(state.video?.duration ?? 60);
+    }
+    if (state.activeTask) {
+      progressEngine.ingest(
+        state.activeTask.stage,
+        state.activeTask.fraction,
+        state.activeTask.eta_s,
+        state.activeTask.telemetry,
+      );
+    }
+    const snap = progressEngine.getSnapshot();
+    const realPct = Math.max(0, Math.min(100, Math.round((state.activeTask?.fraction ?? 0) * 100)));
 
+    activeRing = createProgressRing(snap.displayPercent);
+
+    const title = document.createElement('h1');
+    title.className = 't-section-title creating-progress-col__title';
+    title.textContent = snap.headline;
+    activeHeadline = title;
+
+    const subtitle = document.createElement('p');
+    subtitle.className = 'creating-progress-col__subtitle creating-live-line';
+    subtitle.setAttribute('aria-live', 'polite');
+
+    const pulseDot = document.createElement('span');
+    pulseDot.className = 'creating-live-dot';
+    pulseDot.setAttribute('aria-hidden', 'true');
+
+    const subtitleText = document.createElement('span');
+    subtitleText.textContent = snap.detail;
+    activeSubtitleText = subtitleText;
+    subtitle.append(pulseDot, subtitleText);
+
+    activeBar = createProgressBar(snap.displayPercent);
+
+    const etaLine = document.createElement('p');
+    etaLine.className = 'creating-eta';
+    etaLine.textContent = snap.etaText;
+    activeEta = etaLine;
+
+    activePill = document.createElement('div');
+    activePill.className = 'checklist-pill';
+    renderChecklistItems(activePill, getChecklistStates(state, realPct));
+
+    rightCol.append(activeRing.el, title, subtitle, activeBar.el, etaLine, activePill);
+    card.append(thumbWrap, rightCol);
+
+    const footnote = document.createElement('p');
+    footnote.className = 'creating-footnote';
+    footnote.textContent = pickCreatingProgressMessage();
+
+    const cancelWrap = document.createElement('div');
+    cancelWrap.className = 'creating-cancel-wrap';
+    const cancelBtn = createButton({
+      label: 'Cancel',
+      variant: 'link',
+      id: 'btn-cancel-creating',
+      onClick: () => {
+        openConfirmModal({
+          title: 'Cancel analysis?',
+          message: 'Are you sure you want to cancel finding moments? Your current analysis progress will be lost.',
+          confirmLabel: 'Cancel analysis',
+          cancelLabel: 'Continue',
+          onConfirm: () => {
+            stopProgressEngine();
+            void client.analysisCancel().catch(() => undefined);
+            store.update({ activeTask: null, statusMessage: 'Cancelled' });
+            store.setWorkspace('source');
+          },
+        });
+      },
+    });
+    cancelWrap.appendChild(cancelBtn.el);
+
+    screen.append(card, footnote, cancelWrap);
+    container.replaceChildren(screen);
+    return;
+  }
+
+  activeRing = null;
+  activeBar = null;
+  activePill = null;
+  activeHeadline = null;
+  activeSubtitleText = null;
+  activeEta = null;
+
+  if (state.analysisError !== null) {
+    const errRing = createProgressRing(0);
+    const title = document.createElement('h1');
+    title.className = 't-section-title creating-progress-col__title';
+    title.textContent = 'Could not finish creating clips';
+
+    const subtitle = document.createElement('p');
+    subtitle.className = 'creating-progress-col__subtitle';
+    subtitle.textContent = state.analysisError;
+
+    const actions = document.createElement('div');
+    actions.className = 'creating-actions-row';
+
+    if (state.video) {
+      const videoPath = state.video.path;
+      const retryBtn = createButton({
+        label: 'Retry',
+        variant: 'sm',
+        id: 'btn-analyze-retry',
+        onClick: () => startAnalysisTask(videoPath, true, toasts, 'Retrying analysis…'),
+      });
+      actions.appendChild(retryBtn.el);
+    }
+
+    const backBtn = createButton({
+      label: 'Back to Add video',
+      variant: 'ghost',
+      id: 'btn-analyze-back',
+      onClick: () => {
+        store.update({ analysisError: null, statusMessage: 'Ready' });
+        store.setWorkspace('source');
+      },
+    });
+    actions.appendChild(backBtn.el);
+
+    rightCol.append(errRing.el, title, subtitle, actions);
+    card.append(thumbWrap, rightCol);
+    screen.append(card);
+    container.replaceChildren(screen);
+    return;
+  }
+
+  if (isComplete) {
+    const ring = createProgressRing(100);
+    const title = document.createElement('h1');
+    title.className = 't-section-title creating-progress-col__title';
+    title.textContent = state.clips.length > 0 ? 'Your clips are ready' : 'No clips found';
+
+    const subtitle = document.createElement('p');
+    subtitle.className = 'creating-progress-col__subtitle';
+    subtitle.textContent =
+      state.clips.length > 0
+        ? `Found ${state.clips.length} ${state.clips.length === 1 ? 'clip' : 'clips'} from your video.`
+        : 'No clip-worthy moments met the criteria for this video.';
+
+    const actions = document.createElement('div');
+    actions.className = 'creating-actions-row';
+
+    if (state.clips.length > 0) {
+      const viewBtn = createButton({
+        label: 'View clips',
+        variant: 'sm',
+        id: 'btn-analyze-view-clips',
+        onClick: () => store.setWorkspace('export'),
+      });
+      actions.appendChild(viewBtn.el);
+    }
+
+    if (state.video) {
+      const videoPath = state.video.path;
+      const reanalyzeBtn = createButton({
+        label: 'Re-analyze',
+        variant: 'ghost',
+        id: 'btn-analyze-reanalyze',
+        onClick: () => {
+          if (store.getState().activeTask !== null) return;
+          openConfirmModal({
+            title: 'Re-analyze video?',
+            message: 'Do you want to analyze this video again?',
+            confirmLabel: 'Re-analyze',
+            cancelLabel: 'Cancel',
+            onConfirm: () => startAnalysisTask(videoPath, true, toasts, 'Re-analyzing video…'),
+          });
+        },
+      });
+      actions.appendChild(reanalyzeBtn.el);
+    }
+
+    const chooseBtn = createButton({
+      label: 'Choose another video',
+      variant: 'link',
+      id: 'btn-analyze-choose-other',
+      onClick: () => store.setWorkspace('source'),
+    });
+    actions.appendChild(chooseBtn.el);
+
+    rightCol.append(ring.el, title, subtitle, actions);
+    card.append(thumbWrap, rightCol);
+    screen.append(card);
+    container.replaceChildren(screen);
+    return;
+  }
+
+  // Pre-analysis configuration state (or empty state if no video loaded)
+  if (state.video) {
+    if (syncAnalyzeCaptionConfig(container, state)) {
+      return;
+    }
+
+    const videoPath = state.video.path;
+    const curSettings = state.settings;
+    let captionsEnabled = curSettings?.export.captions ?? true;
+    let position = curSettings?.export.caption_style.position || 'bottom';
+    let primaryColor = curSettings?.export.caption_style.primary_color || '#FFFFFF';
+    let highlightColor = curSettings?.export.caption_style.highlight_color || '#FFD400';
+    let selectedLang = normalizeLangForSelect(curSettings?.analysis.language);
+
+    // Replace static thumbnail image with a tall 9:16 live video + caption preview
+    card.classList.add('creating-card--config');
+    card.dataset.videoPath = videoPath;
+    thumbWrap.classList.add('creating-thumb--tall');
+    thumbWrap.replaceChildren();
+    const previewVideo = document.createElement('video');
+    previewVideo.className = 'creating-thumb__video';
+    previewVideo.src = toMediaUrl(videoPath);
+    if (state.videoThumbPath) {
+      previewVideo.poster = toMediaUrl(state.videoThumbPath);
+    }
+    previewVideo.muted = true;
+    previewVideo.playsInline = true;
+    previewVideo.controls = true;
+    previewVideo.preload = 'metadata';
+
+    const captionOverlay = document.createElement('div');
+    captionOverlay.className = 'creating-caption-preview';
+
+    const captionLine = document.createElement('div');
+    captionLine.className = 'creating-caption-preview__line';
+    captionOverlay.appendChild(captionLine);
+
+    thumbWrap.append(previewVideo, captionOverlay);
+
+    const previewCol = document.createElement('div');
+    previewCol.className = 'creating-preview-col';
+    const previewMeta = document.createElement('p');
+    previewMeta.className = 'creating-preview-meta';
+    previewMeta.textContent = caption.textContent;
+    previewCol.append(thumbWrap, previewMeta);
+
+    let wordSpans: HTMLSpanElement[] = [];
+    let renderedLang = '';
+    let activeWordIdx = 2;
+
+    const rebuildPreviewWordsIfNeeded = (): void => {
+      if (renderedLang === selectedLang && wordSpans.length > 0) return;
+      renderedLang = selectedLang;
+      const words = getPreviewWords(selectedLang);
+      captionLine.replaceChildren();
+      wordSpans = words.map((word, idx) => {
+        const span = document.createElement('span');
+        span.textContent = idx === words.length - 1 ? word : `${word} `;
+        captionLine.appendChild(span);
+        return span;
+      });
+      activeWordIdx = Math.min(2, Math.max(0, wordSpans.length - 1));
+    };
+
+    const applyPreviewColors = (): void => {
+      captionOverlay.hidden = !captionsEnabled;
+      captionOverlay.dataset.position = position;
+      if (!captionsEnabled) return;
+      rebuildPreviewWordsIfNeeded();
+      const idx = wordSpans.length > 0 ? activeWordIdx % wordSpans.length : 0;
+      wordSpans.forEach((span, i) => {
+        span.style.color = i === idx ? highlightColor : primaryColor;
+      });
+    };
+
+    const syncWordToPlayback = (): void => {
+      if (!captionsEnabled || wordSpans.length === 0) return;
+      const nextIdx =
+        previewVideo.paused && previewVideo.currentTime < 0.05
+          ? Math.min(2, wordSpans.length - 1)
+          : Math.floor(previewVideo.currentTime / 0.45) % wordSpans.length;
+      if (nextIdx !== activeWordIdx) {
+        activeWordIdx = nextIdx;
+        applyPreviewColors();
+      }
+    };
+
+    previewVideo.addEventListener('timeupdate', syncWordToPlayback);
+    previewVideo.addEventListener('play', syncWordToPlayback);
+    previewVideo.addEventListener('pause', syncWordToPlayback);
+
+    const buildNextSettings = (): ReturnType<typeof store.getState>['settings'] => {
+      const s = store.getState().settings;
+      if (!s) return null;
+      const next = structuredClone(s);
+      const nextStyle: CaptionStyle = {
+        ...next.export.caption_style,
+        position,
+        primary_color: primaryColor,
+        highlight_color: highlightColor,
+        highlight_active_word: true,
+      };
+      next.export.captions = captionsEnabled;
+      next.export.caption_style = nextStyle;
+      next.analysis.language = normalizeLangForStore(selectedLang);
+      return next;
+    };
+
+    const persistCaptionSettingsNow = async (): Promise<void> => {
+      if (pendingSettingsTimer !== null) {
+        window.clearTimeout(pendingSettingsTimer);
+        pendingSettingsTimer = null;
+      }
+      pendingSettingsFlushFn = null;
+      const next = buildNextSettings();
+      if (!next) return;
+      store.setSettings(next);
+      try {
+        await client.setSettings(next);
+      } catch {
+        // Ignore transient save errors during rapid edits
+      }
+    };
+
+    const schedulePersistCaptionSettings = (): void => {
+      if (pendingSettingsTimer !== null) {
+        window.clearTimeout(pendingSettingsTimer);
+      }
+      pendingSettingsFlushFn = persistCaptionSettingsNow;
+      pendingSettingsTimer = window.setTimeout(() => {
+        void persistCaptionSettingsNow();
+      }, 200);
+    };
+
+    const configCol = document.createElement('div');
+    configCol.className = 'creating-caption-config';
+
+    const title = document.createElement('h1');
+    title.className = 't-section-title creating-caption-config__title';
+    title.textContent = 'Style your captions';
+
+    const subtitle = document.createElement('p');
+    subtitle.className = 'creating-caption-config__subtitle';
+    subtitle.textContent = 'Preview how captions will appear on your clips before analyzing.';
+
+    const presetRow = document.createElement('div');
+    presetRow.className = 'creating-preset-row';
+    const presetButtons: HTMLButtonElement[] = [];
+
+    const posSelect = document.createElement('select');
+    const langSelect = document.createElement('select');
+    const textInput = document.createElement('input');
+    const hiInput = document.createElement('input');
+
+    const syncControlStates = (): void => {
+      posSelect.disabled = !captionsEnabled;
+      textInput.disabled = !captionsEnabled;
+      hiInput.disabled = !captionsEnabled;
+      presetButtons.forEach((btn) => {
+        const pid = btn.dataset.presetId;
+        const p = CAPTION_PRESETS.find((item) => item.id === pid);
+        if (!p) return;
+        const active = !captionsEnabled
+          ? !p.captions
+          : p.captions &&
+          p.primary.toLowerCase() === primaryColor.toLowerCase() &&
+          p.highlight.toLowerCase() === highlightColor.toLowerCase() &&
+          p.position === position;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      });
+    };
+
+    configSyncMap.set(card, (nextState) => {
+      const s = nextState.settings;
+      if (!s) return;
+      captionsEnabled = s.export.captions ?? true;
+      position = s.export.caption_style.position || 'bottom';
+      primaryColor = s.export.caption_style.primary_color || '#FFFFFF';
+      highlightColor = s.export.caption_style.highlight_color || '#FFD400';
+      selectedLang = normalizeLangForSelect(s.analysis.language);
+
+      if (document.activeElement !== posSelect) posSelect.value = position;
+      if (document.activeElement !== langSelect) langSelect.value = selectedLang;
+      if (document.activeElement !== textInput) textInput.value = primaryColor;
+      if (document.activeElement !== hiInput) hiInput.value = highlightColor;
+
+      applyPreviewColors();
+      syncControlStates();
+    });
+
+    CAPTION_PRESETS.forEach((preset) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'creating-preset-chip';
+      chip.dataset.presetId = preset.id;
+      chip.textContent = preset.label;
+      chip.addEventListener('click', () => {
+        captionsEnabled = preset.captions;
+        if (preset.captions) {
+          primaryColor = preset.primary;
+          highlightColor = preset.highlight;
+          position = preset.position;
+          posSelect.value = position;
+          textInput.value = primaryColor;
+          hiInput.value = highlightColor;
+        }
+        applyPreviewColors();
+        syncControlStates();
+        void persistCaptionSettingsNow();
+      });
+      presetButtons.push(chip);
+      presetRow.appendChild(chip);
+    });
+
+    const controlsGrid = document.createElement('div');
+    controlsGrid.className = 'creating-caption-controls';
+
+    // Position
+    const posField = document.createElement('div');
+    posField.className = 'vvc-field';
+    const posLabel = document.createElement('label');
+    posLabel.className = 'vvc-field__label';
+    posLabel.htmlFor = 'creating-cap-position';
+    posLabel.textContent = 'Position';
+    posSelect.id = 'creating-cap-position';
+    posSelect.className = 'vvc-select';
+    [
+      { value: 'bottom', label: 'Bottom' },
+      { value: 'middle', label: 'Middle' },
+      { value: 'top', label: 'Top' },
+    ].forEach((opt) => {
+      const o = document.createElement('option');
+      o.value = opt.value;
+      o.textContent = opt.label;
+      o.selected = opt.value === position;
+      posSelect.appendChild(o);
+    });
+    posSelect.addEventListener('change', () => {
+      position = posSelect.value;
+      applyPreviewColors();
+      syncControlStates();
+      void persistCaptionSettingsNow();
+    });
+    posField.append(posLabel, posSelect);
+
+    // Language
+    const langField = document.createElement('div');
+    langField.className = 'vvc-field';
+    const langLabel = document.createElement('label');
+    langLabel.className = 'vvc-field__label';
+    langLabel.htmlFor = 'creating-cap-language';
+    langLabel.textContent = 'Language';
+    langSelect.id = 'creating-cap-language';
+    langSelect.className = 'vvc-select';
+    CAPTION_LANGUAGES.forEach((opt) => {
+      const o = document.createElement('option');
+      o.value = opt.value;
+      o.textContent = opt.label;
+      o.selected = opt.value === selectedLang;
+      langSelect.appendChild(o);
+    });
+    langSelect.addEventListener('change', () => {
+      selectedLang = langSelect.value;
+      applyPreviewColors();
+      void persistCaptionSettingsNow();
+    });
+    langField.append(langLabel, langSelect);
+
+    // Text color
+    const textField = document.createElement('div');
+    textField.className = 'vvc-field';
+    const textLabel = document.createElement('label');
+    textLabel.className = 'vvc-field__label';
+    textLabel.htmlFor = 'creating-cap-primary';
+    textLabel.textContent = 'Text color';
+    textInput.id = 'creating-cap-primary';
+    textInput.type = 'color';
+    textInput.value = primaryColor;
+    textInput.className = 'vvc-input caption-color-input';
+    textInput.addEventListener('input', () => {
+      primaryColor = textInput.value;
+      applyPreviewColors();
+      syncControlStates();
+      schedulePersistCaptionSettings();
+    });
+    textInput.addEventListener('change', () => {
+      primaryColor = textInput.value;
+      applyPreviewColors();
+      syncControlStates();
+      void persistCaptionSettingsNow();
+    });
+    textField.append(textLabel, textInput);
+
+    // Highlight color
+    const hiField = document.createElement('div');
+    hiField.className = 'vvc-field';
+    const hiLabel = document.createElement('label');
+    hiLabel.className = 'vvc-field__label';
+    hiLabel.htmlFor = 'creating-cap-highlight';
+    hiLabel.textContent = 'Highlight color';
+    hiInput.id = 'creating-cap-highlight';
+    hiInput.type = 'color';
+    hiInput.value = highlightColor;
+    hiInput.className = 'vvc-input caption-color-input';
+    hiInput.addEventListener('input', () => {
+      highlightColor = hiInput.value;
+      applyPreviewColors();
+      syncControlStates();
+      schedulePersistCaptionSettings();
+    });
+    hiInput.addEventListener('change', () => {
+      highlightColor = hiInput.value;
+      applyPreviewColors();
+      syncControlStates();
+      void persistCaptionSettingsNow();
+    });
+    hiField.append(hiLabel, hiInput);
+
+    controlsGrid.append(posField, langField, textField, hiField);
+
+    const actions = document.createElement('div');
+    actions.className = 'creating-actions-row';
+
+    let checkingCache = false;
+    const analyzeBtn = createButton({
+      label: 'Analyze',
+      variant: 'sm',
+      id: 'btn-analyze-start',
+      onClick: () => {
+        if (checkingCache || store.getState().activeTask !== null) return;
+        checkingCache = true;
+        analyzeBtn.setDisabled(true);
+        void (async () => {
+          try {
+            await persistCaptionSettingsNow();
+            const curState = store.getState();
+            const targetLang = normalizeLangForStore(selectedLang);
+            const sameLangInMemory = (curState.analysis?.language_hint ?? null) === targetLang;
+            const alreadyInMemory =
+              curState.analysis?.video.path === videoPath && curState.clips.length > 0 && sameLangInMemory;
+            const alreadyCached = alreadyInMemory || (await client.analysisIsCached(videoPath));
+            if (store.getState().video?.path !== videoPath || store.getState().activeTask !== null) {
+              return;
+            }
+            if (alreadyCached) {
+              openConfirmModal({
+                title: 'Video already analyzed',
+                message: 'We have already analyzed this video. Would you like to re-analyze it from scratch or cancel?',
+                confirmLabel: 'Re-analyze',
+                cancelLabel: 'Cancel',
+                onConfirm: () => startAnalysisTask(videoPath, true, toasts),
+              });
+              return;
+            }
+            startAnalysisTask(videoPath, false, toasts);
+          } finally {
+            checkingCache = false;
+            analyzeBtn.setDisabled(store.getState().activeTask !== null);
+          }
+        })();
+      },
+    });
+
+    const backBtn = createButton({
+      label: 'Back',
+      variant: 'ghost',
+      id: 'btn-analyze-choose-video',
+      onClick: () => {
+        void persistCaptionSettingsNow();
+        store.setWorkspace('source');
+      },
+    });
+    actions.append(analyzeBtn.el, backBtn.el);
+
+    applyPreviewColors();
+    syncControlStates();
+    configCol.append(title, subtitle, presetRow, controlsGrid, actions);
+    card.append(previewCol, configCol);
+    screen.append(card);
+    container.replaceChildren(screen);
+    return;
+  }
+
+  // Idle state: no video loaded yet
+  const idleRing = createProgressRing(0);
   const title = document.createElement('h1');
   title.className = 't-section-title creating-progress-col__title';
-  title.textContent = 'Finding your best moments...';
+  title.textContent = 'No video analyzing yet';
 
   const subtitle = document.createElement('p');
   subtitle.className = 'creating-progress-col__subtitle';
-  subtitle.setAttribute('aria-live', 'polite');
-  subtitle.textContent = getHumanizedMessage(state, pct);
-  activeSubtitle = subtitle;
+  subtitle.textContent = 'Choose a video in Add Video to start finding your best moments.';
 
-  activeBar = createProgressBar(pct);
+  const actions = document.createElement('div');
+  actions.className = 'creating-actions-row';
 
-  activePill = document.createElement('div');
-  activePill.className = 'checklist-pill';
-  renderChecklistItems(activePill, getChecklistStates(state, pct));
-
-  rightCol.append(activeRing.el, title, subtitle, activeBar.el, activePill);
-  card.append(thumbWrap, rightCol);
-
-  const footnote = document.createElement('p');
-  footnote.className = 'creating-footnote';
-  footnote.textContent = 'This usually takes about a minute. You can leave this screen open.';
-
-  const cancelWrap = document.createElement('div');
-  cancelWrap.className = 'creating-cancel-wrap';
-  const cancelBtn = createButton({
-    label: 'Cancel',
-    variant: 'link',
-    id: 'btn-cancel-creating',
-    onClick: () => {
-      stopWaitTimer();
-      analyzeStartMs = null;
-      void client.analysisCancel().catch(() => undefined);
-      store.update({ activeTask: null, statusMessage: 'Cancelled' });
-      store.setWorkspace('source');
-    },
+  const chooseBtn = createButton({
+    label: 'Choose Video',
+    variant: 'sm',
+    id: 'btn-analyze-choose-video',
+    onClick: () => store.setWorkspace('source'),
   });
-  cancelWrap.appendChild(cancelBtn.el);
+  actions.appendChild(chooseBtn.el);
 
-  screen.append(card, footnote, cancelWrap);
+  rightCol.append(idleRing.el, title, subtitle, actions);
+  card.append(thumbWrap, rightCol);
+  screen.append(card);
   container.replaceChildren(screen);
-
-  if (pct < 100) {
-    waitTimer = window.setInterval(() => {
-      if (!screen.isConnected || store.getState().workspace !== 'analyze') {
-        stopWaitTimer();
-        return;
-      }
-      const curState = store.getState();
-      const curPct = getProgressPercent(curState);
-      if (activeSubtitle) {
-        activeSubtitle.textContent = getHumanizedMessage(curState, curPct);
-      }
-      if (curPct >= 100) {
-        stopWaitTimer();
-      }
-    }, 1000);
-  }
 }

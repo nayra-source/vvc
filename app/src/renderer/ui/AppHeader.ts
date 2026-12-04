@@ -1,8 +1,8 @@
-import { createStepper, type StepId } from './Stepper';
+import { createStepper, type StepId, type StepStatus } from './Stepper';
 
 export interface AppHeaderHandle {
   el: HTMLElement;
-  update: (currentStep: StepId, maxReachableStep: StepId) => void;
+  update: (currentStep: StepId, maxReachableStep: StepId, stepStatus?: Record<StepId, StepStatus>) => void;
 }
 
 export function createAppHeader(onSelectStep: (step: StepId) => void): AppHeaderHandle {
@@ -28,10 +28,11 @@ export function createAppHeader(onSelectStep: (step: StepId) => void): AppHeader
 
   header.append(brand, stepperSlot);
 
-  const update = (currentStep: StepId, maxReachableStep: StepId): void => {
+  const update = (currentStep: StepId, maxReachableStep: StepId, stepStatus?: Record<StepId, StepStatus>): void => {
     const stepper = createStepper({
       currentStep,
       maxReachableStep,
+      stepStatus,
       onSelectStep,
     });
     stepperSlot.replaceChildren(stepper);

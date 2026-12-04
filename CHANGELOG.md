@@ -1,11 +1,26 @@
 # Changelog
 
-## [1.3.1] — 2026-12-02
+## [1.3.1] — 2026-12-03
+### Breaking Changes & Upgrading
+- **Analysis Cache Format (`PIPELINE_VERSION` 1 → 2):** Analysis caches from older versions are automatically invalidated and purged on next save to support updated visual/audio feature extraction. Previously analyzed videos show *"Re-analyzing (app updated)..."* on first re-run.
+- **`ExportSettings.speaker_focus` (`bool = True`):** Smart Speaker Focus (Light-ASD active-speaker reframing) is enabled by default on new and migrated settings; toggle it on the Export screen.
+- **3-Step UI Shortcuts:** Removed legacy 4-tab, LogDrawer, and CommandPalette shortcuts (`Cmd/Ctrl+4`, `Cmd/Ctrl+L`, `Cmd/Ctrl+K`); aligned menu and renderer on `Cmd/Ctrl+1/2/3`, `Cmd/Ctrl+O`, and `Cmd/Ctrl+Shift+D`.
+- **Legacy Tk GUI Deprecated:** Removed `customtkinter` from `requirements.txt` and `pyproject.toml`. The Electron + TypeScript desktop UI is the sole supported frontend.
+
+### Added
+- **Zero-Manual-Download Auto-Provisioning (`vvc/core/assets.py`):** Automatically downloads missing runtime components (`ffmpeg`, `ffprobe`, `deno`, `face_detection_yunet_2023mar.onnx`, `light_asd_ava.model`, and Whisper models) into per-user app-data directories (`platformdirs`) on first need with HTTPS-only pinned URLs, SHA-256 verification, Range resume, retries, atomic writes, and a friendly *"Getting things ready…"* UI with offline retry.
+- **Inline Card Video Previews:** Each clip card on the Export screen now includes its own 9:16 inline player (play/pause, scrubber, mute toggle, replay, `Space` key toggle, one-at-a-time playback) matching export reframing, silence-trimming, and captions.
+- **Customize Captions on Export:** Added a **Customize captions** button on the Export screen opening `CaptionModal` and updating card previews live.
+- **Clean-Environment CI & Smoke Verification:** Added `tools/smoke_clean.py`, `tools/check_version.py`, and CI `smoke-clean` jobs verifying clean provisioning + offline cached runs across macOS, Windows, and Linux.
+
 ### Changed
 - **UI & Brand Consolidation:** Replaced the legacy 4-tab UI with the 3-step dark workflow (`Add video` → `Creating` → `Export`), coral `V` brand emblem, 3.75s startup splash, Download/Trim/Caption modals, Delete + Undo clip action, and OS-aware window-control padding.
 - **Reframing & Performance:** Added `camera_path.py` (dead-zone + bidirectional Gaussian smoothing + shot-cut resets), `tracking.py` (`PersonTracker`, `SubjectSelector`, HOG wide-shot fallback), `reframe_render.py` (sub-pixel `warpAffine` with `stderr` pipe drain), `trim_silence.py` cut-and-join, `BatchedInferencePipeline` + `_MODEL_CACHE`, shared `float32` audio decoding, and `mlx-whisper` Apple Silicon routing.
-- **Cleanup & Packaging:** Removed unused legacy UI files, duplicate brand assets, `JetBrainsMono` font, and legacy E2E specs; added media element cleanup on workspace switches, CI `pip` caching, and zero-download bundling of Deno + Whisper `base` across macOS, Windows, and Linux.
-- **Documentation:** Rewrote `README.md` with accurate 3-screen workflow, Mermaid automation pipeline, scoring/reframing details, and verified test commands.
+
+### Fixed
+- **Debug Video Leak:** Removed `_debug_asd.mp4` from user export folders; only written to a temp directory when `VVC_DEBUG_ASD=1` is set.
+- **macOS `libavdevice` Conflict:** Enforced `opencv-python-headless` and added `tools/dedupe_macos_dylibs.py` to eliminate duplicate Objective-C class warnings between `cv2` and `av`.
+- **Hardcoded OS Paths:** Replaced hardcoded `/opt/homebrew/bin`, `python-arm64`, and `/dev/dri/renderD128` assumptions with dynamic platform/render-node discovery and `libx264` fallback.
 
 ## [1.3.0] — 2026-11-30
 ### Added

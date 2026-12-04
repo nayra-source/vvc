@@ -15,8 +15,30 @@
   transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
 
-.stepper__step:disabled {
-  cursor: default;
+.stepper__step:disabled,
+.stepper__step.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.stepper__step:disabled .stepper__circle,
+.stepper__step:disabled .stepper__label,
+.stepper__step.is-disabled .stepper__circle,
+.stepper__step.is-disabled .stepper__label {
+  pointer-events: none;
+}
+
+.stepper__step.is-completed:not(.is-active) {
+  cursor: pointer;
+}
+
+.stepper__step.is-completed:not(.is-active) .stepper__circle {
+  border: 1.5px solid var(--accent);
+  color: var(--text);
+}
+
+.stepper__step.is-completed:not(.is-active) .stepper__label {
+  color: var(--text-muted);
 }
 
 .stepper__step:not(:disabled):not(.is-active):hover {
@@ -52,6 +74,11 @@
 
 .stepper__step.is-active .stepper__circle {
   background-color: var(--accent);
+  color: var(--text);
+}
+
+.stepper__step.is-error .stepper__circle {
+  background-color: var(--danger);
   color: var(--text);
 }
 
@@ -164,6 +191,16 @@
   border-color: var(--border-connector);
   filter: none;
   box-shadow: none;
+}
+
+.vvc-btn--danger {
+  background: var(--danger);
+  color: var(--text-white);
+  border-color: transparent;
+}
+
+.vvc-btn--danger:hover:not(:disabled) {
+  filter: brightness(1.08);
 }
 
 .vvc-btn--link {
@@ -329,6 +366,7 @@
   0% {
     left: -35%;
   }
+
   100% {
     left: 100%;
   }
@@ -409,6 +447,19 @@
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
+}
+
+.vvc-confirm-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vvc-confirm-message {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-muted);
 }
 
 /* Form controls inside modals */

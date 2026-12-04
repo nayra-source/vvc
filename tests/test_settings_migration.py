@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+import unittest
 from pathlib import Path
 
 from vvc.config import (
@@ -175,6 +176,27 @@ def test_round_trip() -> None:
         assert loaded.export.aspect == "4:5 Vertical"
         assert loaded.export.fit == FIT_BLUR
         assert loaded.export.captions is True
+
+
+class TestSettingsMigration(unittest.TestCase):
+    def test_old_settings_without_speaker_focus_defaults_true(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cfg_file = Path(td) / "old_settings.json"
+            old_payload = {
+                "export": {
+                    "aspect": "9:16 Vertical",
+                    "fit": FIT_CROP,
+                    "captions": True,
+                }
+            }
+            cfg_file.write_text(json.dumps(old_payload), encoding="utf-8")
+            loaded = load_settings(cfg_file)
+            self.assertTrue(loaded.export.speaker_focus)
+
+    def test_aspect_and_fit_migrations(self) -> None:
+        test_aspect_migrations()
+        test_fit_migrations()
+        test_round_trip()
 
 
 if __name__ == "__main__":

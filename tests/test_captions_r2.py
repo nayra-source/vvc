@@ -10,8 +10,29 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from vvc.media.captions import build_ass, plan_caption_events
+from vvc.media.captions import build_ass, plan_caption_events, subtitles_filter
 from vvc.models import CaptionStyle, Segment, Transcript, Word
+
+
+def _ffmpeg_has_subtitles_filter(ffmpeg: str) -> bool:
+    """Return True if the active ffmpeg binary includes the libass subtitles filter."""
+    try:
+        proc = subprocess.run(
+            [ffmpeg, "-hide_banner", "-filters"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except Exception:
+        return False
+    if proc.returncode != 0:
+        return False
+    for line in proc.stdout.splitlines():
+        parts = line.strip().split()
+        for i, tok in enumerate(parts):
+            if "->" in tok and i > 0 and parts[i - 1].lower() == "subtitles":
+                return True
+    return False
 
 
 def _overlapping_transcript() -> Transcript:
@@ -81,6 +102,8 @@ class CaptionsR2Tests(unittest.TestCase):
         ffmpeg = shutil.which("ffmpeg")
         if not ffmpeg:
             self.skipTest("ffmpeg not available")
+        if not _ffmpeg_has_subtitles_filter(ffmpeg):
+            self.skipTest("ffmpeg lacks libass 'subtitles' filter")
         t = _overlapping_transcript()
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
@@ -90,7 +113,7 @@ class CaptionsR2Tests(unittest.TestCase):
 
             for ts in (0.40, 0.45, 1.30, 2.70):
                 png_path = tmp_dir / f"frame_{ts:.2f}.png"
-                subprocess.run(
+                proc = subprocess.run(
                     [
                         ffmpeg,
                         "-y",
@@ -101,15 +124,19 @@ class CaptionsR2Tests(unittest.TestCase):
                         "-ss",
                         str(ts),
                         "-vf",
-                        f"subtitles=filename='{ass_path.name}'",
+                        subtitles_filter(ass_path.name),
                         "-frames:v",
                         "1",
                         str(png_path),
                     ],
                     cwd=str(tmp_dir),
-                    check=True,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(
+                    proc.returncode,
+                    0,
+                    f"ffmpeg failed at t={ts} (rc={proc.returncode}): {proc.stderr}",
                 )
                 img = cv2.imread(str(png_path), cv2.IMREAD_GRAYSCALE)
                 self.assertIsNotNone(img)

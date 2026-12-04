@@ -1,12 +1,80 @@
 import { client, toMediaUrl } from '../api/client';
 import type { ScoredClip } from '../api/types';
 import { store, type AppStoreState } from '../state/store';
-import { createBadge, createButton, createCheckbox, openCaptionModal, type ToastManager } from '../ui';
+import { createBadge, createButton, createCheckbox, openConfirmModal, openConflictModal, type ToastManager } from '../ui';
+import { openCaptionModal } from '../ui/CaptionModal';
 import { openTrimModal } from '../ui/TrimModal';
 import { plural } from '../utils/format';
 
-let focusedClipId: number | null = null;
+const CAPTION_LANGUAGES: ReadonlyArray<{ value: string; label: string }> = [
+  { value: 'en', label: 'English' },
+  { value: 'auto', label: 'Auto-detect' },
+  { value: 'es', label: 'Spanish' },
+  { value: 'fr', label: 'French' },
+  { value: 'de', label: 'German' },
+  { value: 'pt', label: 'Portuguese' },
+  { value: 'it', label: 'Italian' },
+  { value: 'hi', label: 'Hindi' },
+  { value: 'ja', label: 'Japanese' },
+  { value: 'ko', label: 'Korean' },
+  { value: 'zh', label: 'Chinese' },
+  { value: 'ar', label: 'Arabic' },
+  { value: 'ru', label: 'Russian' },
+];
+
 const clipThumbCache = new Map<string, string>();
+const clipPreviewCache = new Map<string, string>();
+let activeCardVideo: { video: HTMLVideoElement; syncUi: () => void } | null = null;
+const clipPlayButtons = new Set<{ btn: HTMLButtonElement; getVideo: () => HTMLVideoElement | null }>();
+
+function syncOtherPlayButtons(playingVideo: HTMLVideoElement | null): void {
+  for (const entry of clipPlayButtons) {
+    if (!entry.btn.isConnected) {
+      clipPlayButtons.delete(entry);
+      continue;
+    }
+    const ownVideo = entry.getVideo();
+    entry.btn.disabled = playingVideo !== null && ownVideo !== playingVideo;
+  }
+}
+
+const SPEAKER_ON_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>`;
+const SPEAKER_MUTED_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="22" y1="9" x2="16" y2="15"></line><line x1="16" y1="9" x2="22" y2="15"></line></svg>`;
+const CLOSE_PREVIEW_SVG = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`;
+
+function setMuteButtonIcon(btn: HTMLButtonElement, muted: boolean): void {
+  btn.innerHTML = muted ? SPEAKER_MUTED_SVG : SPEAKER_ON_SVG;
+}
+
+let activePreviewBackdrop: HTMLDivElement | null = null;
+let activePreviewModal: HTMLDivElement | null = null;
+let activePreviewCloseFn: (() => void) | null = null;
+let previewDismissBound = false;
+
+function ensurePreviewDismissHandlers(): void {
+  if (previewDismissBound) return;
+  previewDismissBound = true;
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && activePreviewCloseFn) {
+      activePreviewCloseFn();
+    }
+  });
+}
+
+function pauseActiveCardVideo(except?: HTMLVideoElement): void {
+  if (activeCardVideo && activeCardVideo.video !== except) {
+    activeCardVideo.video.pause();
+    activeCardVideo.syncUi();
+    activeCardVideo = null;
+    activePreviewCloseFn = null;
+    if (activePreviewBackdrop) {
+      activePreviewBackdrop.hidden = true;
+    }
+    if (activePreviewModal) {
+      activePreviewModal.hidden = true;
+    }
+  }
+}
 
 function fmtDuration(sec: number): string {
   const s = Math.max(0, Math.round(sec));
@@ -37,37 +105,28 @@ function buildHookMarkup(lead: string, accent: string, accentClass: string): Doc
   return frag;
 }
 
-async function resolveDefaultExportDir(state: AppStoreState): Promise<string | null> {
-  const existing = state.settings?.export.output_dir;
-  if (existing) {
-    return existing;
-  }
-  let targetDir = '';
-  try {
-    const paths = await client.api().appPaths();
-    const sep = paths.platform === 'win32' ? '\\' : '/';
-    const base = paths.videos || paths.home;
-    if (base) {
-      targetDir = `${base.replace(/[/\\]+$/, '')}${sep}Viral Clips`;
-      await client.api().mkdir(targetDir);
-      const check = await client.api().diskSpace(targetDir);
-      if (check.exists && check.writable) {
-        return targetDir;
+async function chooseExportDir(state: AppStoreState): Promise<string | null> {
+  let initialDir = state.settings?.export.output_dir ?? '';
+  if (!initialDir) {
+    try {
+      const paths = await client.api().appPaths();
+      const sep = paths.platform === 'win32' ? '\\' : '/';
+      const base = paths.videos || paths.home;
+      if (base) {
+        initialDir = `${base.replace(/[/\\]+$/, '')}${sep}Viral Clips`;
       }
+    } catch {
+      // Ignore path lookup failure
     }
-  } catch {
-    // Fall back to folder dialog below
   }
-  const picked = await client.api().chooseFolderDialog(targetDir || undefined);
-  return picked;
+  return client.api().chooseFolderDialog(initialDir || undefined);
 }
 
 export function renderExportScreen(container: HTMLElement, state: AppStoreState, toasts: ToastManager): void {
   const prevLeftScroll = container.querySelector<HTMLElement>('.export-left')?.scrollTop ?? 0;
   const clips = state.clips;
-  if (focusedClipId === null || !clips.some((c) => c.id === focusedClipId)) {
-    focusedClipId = clips[0]?.id ?? null;
-  }
+  const isExporting = state.activeTask?.kind === 'export';
+  const exportPct = isExporting ? Math.round((state.activeTask?.fraction ?? 0) * 100) : 0;
 
   const screen = document.createElement('div');
   screen.className = 'screen-export';
@@ -88,29 +147,175 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
 
   const subtitle = document.createElement('p');
   subtitle.className = 't-subtitle export-subtitle';
-  subtitle.textContent = 'We found the most shareable moments for you';
+  subtitle.textContent = 'Export and View';
 
-  const customizeCapsBtn = document.createElement('button');
-  customizeCapsBtn.type = 'button';
-  customizeCapsBtn.className = 'export-status__reveal';
-  customizeCapsBtn.textContent = 'Customize captions';
-  customizeCapsBtn.addEventListener('click', () => openCaptionModal(toasts));
+  const captionControls = document.createElement('div');
+  captionControls.className = 'export-caption-controls';
 
-  subtitleRow.append(subtitle, customizeCapsBtn);
+  const langSelect = document.createElement('select');
+  langSelect.id = 'export-caption-language';
+  langSelect.className = 'vvc-select export-lang-select';
+  langSelect.setAttribute('aria-label', 'Caption language');
+  const rawLang = state.settings?.analysis.language;
+  const currentLang = rawLang === null ? 'auto' : (rawLang || 'en');
+  langSelect.disabled = isExporting;
+  CAPTION_LANGUAGES.forEach((opt) => {
+    const o = document.createElement('option');
+    o.value = opt.value;
+    o.textContent = opt.label;
+    o.selected = opt.value === currentLang;
+    langSelect.appendChild(o);
+  });
+  langSelect.addEventListener('change', () => {
+    const chosen = langSelect.value;
+    const chosenLabel = CAPTION_LANGUAGES.find((l) => l.value === chosen)?.label ?? chosen;
+    const s = store.getState().settings;
+    if (!s) return;
+    const next = structuredClone(s);
+    const normalizedLang = chosen === 'auto' ? null : chosen;
+    next.analysis.language = normalizedLang;
+    langSelect.disabled = true;
+    store.setSettings(next);
+    void client.setSettings(next).catch(() => undefined);
+    void client.captionsRetranscribe(normalizedLang).then(() => {
+      toasts.show(`Captions updated (${chosenLabel})`, 'ok');
+      renderExportScreen(container, store.getState(), toasts);
+    }).catch((err) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      toasts.show(`Could not update captions: ${msg}`, 'danger');
+    }).finally(() => {
+      langSelect.disabled = false;
+    });
+  });
+
+  const customizeCaptionsBtn = createButton({
+    label: 'Customize captions',
+    variant: 'ghost',
+    id: 'btn-export-customize-captions',
+    disabled: isExporting,
+    onClick: () => {
+      openCaptionModal(toasts);
+    },
+  });
+  customizeCaptionsBtn.el.classList.add('export-select-btn');
+  customizeCaptionsBtn.el.dataset.testid = 'customize-captions-btn';
+
+  captionControls.append(langSelect, customizeCaptionsBtn.el);
+  subtitleRow.append(subtitle, captionControls);
+
+  const selectedCount = clips.filter((c) => c.approved).length;
+  const selectBar = document.createElement('div');
+  selectBar.className = 'export-select-bar';
+
+  const selectAllBtn = createButton({
+    label: 'Select All',
+    variant: 'ghost',
+    id: 'btn-export-select-all',
+    disabled: isExporting,
+    onClick: () => {
+      const nextClips = store.getState().clips.map((c) => ({ ...c, approved: true }));
+      store.update({ clips: nextClips });
+      void client.clipsUpdate(nextClips).catch(() => undefined);
+    },
+  });
+  selectAllBtn.el.classList.add('export-select-btn');
+
+  const deselectAllBtn = createButton({
+    label: 'Deselect All',
+    variant: 'ghost',
+    id: 'btn-export-deselect-all',
+    disabled: isExporting,
+    onClick: () => {
+      const nextClips = store.getState().clips.map((c) => ({ ...c, approved: false }));
+      store.update({ clips: nextClips });
+      void client.clipsUpdate(nextClips).catch(() => undefined);
+    },
+  });
+  deselectAllBtn.el.classList.add('export-select-btn');
+
+  if (clips.length === 0) {
+    selectAllBtn.el.hidden = true;
+    deselectAllBtn.el.hidden = true;
+  } else if (selectedCount === 0) {
+    selectAllBtn.el.hidden = false;
+    deselectAllBtn.el.hidden = true;
+  } else if (selectedCount === clips.length) {
+    selectAllBtn.el.hidden = true;
+    deselectAllBtn.el.hidden = false;
+  } else {
+    selectAllBtn.el.hidden = false;
+    deselectAllBtn.el.hidden = false;
+  }
+
+  const speakerToggleWrap = document.createElement('label');
+  speakerToggleWrap.className = 'export-speaker-toggle';
+  speakerToggleWrap.title = 'Automatically keeps the person speaking centered in vertical clips';
+
+  const speakerCheckbox = createCheckbox({
+    checked: state.settings?.export.speaker_focus ?? true,
+    ariaLabel: 'Smart Speaker Focus',
+    onChange: (checked) => {
+      const s = store.getState().settings;
+      if (!s) return;
+      const next = structuredClone(s);
+      next.export.speaker_focus = checked;
+      store.setSettings(next);
+      void client.setSettings(next).catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        toasts.show(`Could not save setting: ${msg}`, 'danger');
+      });
+    },
+  });
+  speakerCheckbox.el.id = 'export-speaker-focus';
+  speakerCheckbox.el.disabled = isExporting;
+
+  const speakerLabel = document.createElement('span');
+  speakerLabel.className = 'export-speaker-toggle__label';
+  speakerLabel.textContent = 'Smart Speaker Focus';
+
+  speakerToggleWrap.append(speakerCheckbox.el, speakerLabel);
+
+  selectBar.append(selectAllBtn.el, deselectAllBtn.el, speakerToggleWrap);
 
   const grid = document.createElement('div');
   grid.className = 'clip-grid';
+  clipPlayButtons.clear();
+
+  ensurePreviewDismissHandlers();
+  if (!activePreviewBackdrop || !activePreviewBackdrop.isConnected) {
+    activePreviewBackdrop = document.createElement('div');
+    activePreviewBackdrop.className = 'clip-preview-backdrop';
+    activePreviewBackdrop.hidden = true;
+    document.body.appendChild(activePreviewBackdrop);
+  }
+  if (!activePreviewModal || !activePreviewModal.isConnected) {
+    activePreviewModal = document.createElement('div');
+    activePreviewModal.className = 'clip-preview-modal';
+    activePreviewModal.hidden = true;
+    document.body.appendChild(activePreviewModal);
+  }
+
+  const previewSettingsSig = JSON.stringify({
+    aspect: state.settings?.export.aspect ?? '9:16 Vertical',
+    fit: state.settings?.export.fit ?? 'crop',
+    speaker_focus: state.settings?.export.speaker_focus ?? true,
+    captions: state.settings?.export.captions ?? true,
+    caption_style: state.settings?.export.caption_style ?? null,
+    language: state.settings?.analysis.language ?? 'en',
+  });
 
   clips.forEach((clip) => {
     const card = document.createElement('div');
-    card.className = `clip-card${clip.id === focusedClipId ? ' is-focused' : ''}`;
-    card.tabIndex = 0;
-    card.setAttribute('role', 'button');
-    card.setAttribute('aria-label', `Preview clip ${clip.rank}`);
+    card.className = 'clip-card';
+    card.dataset.testid = `clip-card-${clip.id}`;
 
-    // Thumbnail (9:16)
+    // Inline 9:16 video preview player
     const thumbWrap = document.createElement('div');
     thumbWrap.className = 'clip-card__thumb';
+    thumbWrap.tabIndex = 0;
+    thumbWrap.setAttribute('role', 'region');
+    thumbWrap.setAttribute('aria-label', `Clip ${clip.rank} preview player`);
+    thumbWrap.dataset.testid = 'clip-player';
 
     const thumbKey = `${state.video?.path ?? ''}:${clip.id}:${clip.start.toFixed(1)}`;
     const cachedThumb = clipThumbCache.get(thumbKey);
@@ -143,6 +348,248 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
     thumbOverlay.appendChild(hookEl);
     thumbWrap.appendChild(thumbOverlay);
 
+    const previewKey = `${state.video?.path ?? ''}:${clip.id}:${clip.start.toFixed(2)}:${clip.end.toFixed(2)}:${previewSettingsSig}`;
+    let videoEl: HTMLVideoElement | null = null;
+    let isLoadingPreview = false;
+
+    const playBtn = document.createElement('button');
+    playBtn.type = 'button';
+    playBtn.className = 'clip-card__play-btn';
+    playBtn.dataset.testid = 'clip-play-btn';
+    playBtn.setAttribute('aria-label', `Play clip ${clip.rank}`);
+    playBtn.textContent = '▶';
+    clipPlayButtons.add({ btn: playBtn, getVideo: () => videoEl });
+
+    const closePreviewBtn = document.createElement('button');
+    closePreviewBtn.type = 'button';
+    closePreviewBtn.className = 'clip-card__close-btn';
+    closePreviewBtn.setAttribute('aria-label', `Close clip ${clip.rank} preview`);
+    closePreviewBtn.innerHTML = CLOSE_PREVIEW_SVG;
+    closePreviewBtn.hidden = true;
+
+    const loaderEl = document.createElement('span');
+    loaderEl.className = 'clip-card__loader';
+    loaderEl.setAttribute('aria-hidden', 'true');
+    loaderEl.hidden = true;
+
+    const controlsBar = document.createElement('div');
+    controlsBar.className = 'clip-card__controls';
+    controlsBar.hidden = true;
+
+    const scrubber = document.createElement('input');
+    scrubber.type = 'range';
+    scrubber.className = 'clip-card__scrubber';
+    scrubber.min = '0';
+    scrubber.max = '100';
+    scrubber.step = '0.5';
+    scrubber.value = '0';
+    scrubber.setAttribute('aria-label', `Seek clip ${clip.rank}`);
+
+    const muteBtn = document.createElement('button');
+    muteBtn.type = 'button';
+    muteBtn.className = 'clip-card__mute-btn';
+    muteBtn.dataset.testid = 'clip-mute-btn';
+    muteBtn.setAttribute('aria-label', `Mute clip ${clip.rank}`);
+    setMuteButtonIcon(muteBtn, false);
+
+    controlsBar.append(scrubber, muteBtn);
+
+    const restoreThumbToCard = (): void => {
+      if (thumbWrap.parentElement !== card) {
+        card.prepend(thumbWrap);
+      }
+      thumbWrap.classList.remove('is-preview-open', 'is-playing');
+      card.classList.remove('is-preview-card');
+      closePreviewBtn.hidden = true;
+      if (activePreviewBackdrop) {
+        activePreviewBackdrop.hidden = true;
+      }
+      if (activePreviewModal) {
+        activePreviewModal.hidden = true;
+      }
+    };
+
+    const closePreview = (): void => {
+      if (videoEl && !videoEl.paused) {
+        videoEl.pause();
+      }
+      restoreThumbToCard();
+      if (activeCardVideo?.video === videoEl) {
+        activeCardVideo = null;
+      }
+      if (activePreviewCloseFn === closePreview) {
+        activePreviewCloseFn = null;
+      }
+      syncOtherPlayButtons(null);
+      if (videoEl) {
+        syncPlayerUi();
+      }
+    };
+
+    closePreviewBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closePreview();
+    });
+
+    const syncPlayerUi = (): void => {
+      loaderEl.hidden = !isLoadingPreview;
+      thumbWrap.classList.toggle('is-loading', isLoadingPreview);
+      if (!videoEl) {
+        playBtn.hidden = isLoadingPreview;
+        playBtn.textContent = '▶';
+        playBtn.dataset.state = isLoadingPreview ? 'loading' : 'idle';
+        thumbWrap.classList.remove('is-playing', 'is-preview-open');
+        closePreviewBtn.hidden = true;
+        return;
+      }
+      playBtn.hidden = false;
+      if (videoEl.ended) {
+        playBtn.textContent = '↻';
+        playBtn.dataset.state = 'ended';
+        playBtn.setAttribute('aria-label', `Replay clip ${clip.rank}`);
+        thumbWrap.classList.remove('is-playing');
+        if (activeCardVideo?.video === videoEl) {
+          activeCardVideo = null;
+        }
+        syncOtherPlayButtons(null);
+      } else if (videoEl.paused) {
+        playBtn.textContent = '▶';
+        playBtn.dataset.state = 'paused';
+        playBtn.setAttribute('aria-label', `Play clip ${clip.rank}`);
+        thumbWrap.classList.remove('is-playing');
+        if (activeCardVideo?.video === videoEl) {
+          activeCardVideo = null;
+        }
+        syncOtherPlayButtons(null);
+      } else {
+        playBtn.textContent = '⏸';
+        playBtn.dataset.state = 'playing';
+        playBtn.setAttribute('aria-label', `Pause clip ${clip.rank}`);
+        thumbWrap.classList.add('is-playing', 'is-preview-open');
+        card.classList.add('is-preview-card');
+        if (activePreviewModal && thumbWrap.parentElement !== activePreviewModal) {
+          activePreviewModal.replaceChildren(thumbWrap);
+          activePreviewModal.hidden = false;
+        }
+        closePreviewBtn.hidden = false;
+        if (activePreviewBackdrop) {
+          activePreviewBackdrop.hidden = false;
+        }
+        syncOtherPlayButtons(videoEl);
+      }
+      setMuteButtonIcon(muteBtn, videoEl.muted);
+      muteBtn.setAttribute('aria-label', videoEl.muted ? `Unmute clip ${clip.rank}` : `Mute clip ${clip.rank}`);
+    };
+
+    const mountVideo = (mediaPath: string): HTMLVideoElement => {
+      if (videoEl) return videoEl;
+      const v = document.createElement('video');
+      v.className = 'clip-card__video';
+      v.src = toMediaUrl(mediaPath);
+      v.playsInline = true;
+      v.preload = 'auto';
+      v.addEventListener('timeupdate', () => {
+        if (v.duration > 0 && Number.isFinite(v.duration)) {
+          scrubber.value = String((v.currentTime / v.duration) * 100);
+        }
+      });
+      v.addEventListener('ended', () => {
+        syncPlayerUi();
+      });
+      v.addEventListener('pause', () => {
+        syncPlayerUi();
+      });
+      v.addEventListener('play', () => {
+        pauseActiveCardVideo(v);
+        activeCardVideo = {
+          video: v,
+          syncUi: () => {
+            restoreThumbToCard();
+            syncPlayerUi();
+          },
+        };
+        activePreviewCloseFn = closePreview;
+        thumbOverlay.hidden = true;
+        controlsBar.hidden = false;
+        syncPlayerUi();
+      });
+      thumbWrap.prepend(v);
+      videoEl = v;
+      return v;
+    };
+
+    const togglePlayback = async (): Promise<void> => {
+      if (isLoadingPreview) return;
+      if (videoEl) {
+        if (videoEl.ended) {
+          videoEl.currentTime = 0;
+          await videoEl.play().catch(() => undefined);
+        } else if (videoEl.paused) {
+          await videoEl.play().catch(() => undefined);
+        } else {
+          videoEl.pause();
+        }
+        syncPlayerUi();
+        return;
+      }
+
+      const cachedPrev = clipPreviewCache.get(previewKey);
+      if (cachedPrev) {
+        const v = mountVideo(cachedPrev);
+        await v.play().catch(() => undefined);
+        syncPlayerUi();
+        return;
+      }
+
+      const srcVideo = store.getState().video;
+      if (!srcVideo) return;
+      isLoadingPreview = true;
+      syncPlayerUi();
+      try {
+        const res = await client.previewClip(srcVideo.path, clip.start, clip.end, 480);
+        clipPreviewCache.set(previewKey, res.path);
+        const v = mountVideo(res.path);
+        await v.play().catch(() => undefined);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        toasts.show(`Preview unavailable: ${msg}`, 'warn');
+      } finally {
+        isLoadingPreview = false;
+        syncPlayerUi();
+      }
+    };
+
+    playBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void togglePlayback();
+    });
+
+    scrubber.addEventListener('input', (e) => {
+      e.stopPropagation();
+      if (videoEl && videoEl.duration > 0 && Number.isFinite(videoEl.duration)) {
+        videoEl.currentTime = (Number(scrubber.value) / 100) * videoEl.duration;
+      }
+    });
+    scrubber.addEventListener('click', (e) => e.stopPropagation());
+
+    muteBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (videoEl) {
+        videoEl.muted = !videoEl.muted;
+        syncPlayerUi();
+      }
+    });
+
+    thumbWrap.addEventListener('keydown', (e) => {
+      if (e.code === 'Space' || e.key === ' ') {
+        e.preventDefault();
+        void togglePlayback();
+      }
+    });
+
+    thumbWrap.append(playBtn, loaderEl, closePreviewBtn, controlsBar);
+
     // Right column: duration, badge, checkbox, Trim
     const meta = document.createElement('div');
     meta.className = 'clip-card__meta';
@@ -155,7 +602,7 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
 
     const cb = createCheckbox({
       checked: clip.approved,
-      ariaLabel: `Select clip ${clip.rank} for download`,
+      ariaLabel: `Select clip ${clip.rank} for export`,
       onChange: (checked) => {
         const nextClips = store.getState().clips.map((c) =>
           c.id === clip.id ? { ...c, approved: checked } : c,
@@ -164,6 +611,7 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
         void client.clipsUpdate(nextClips).catch(() => undefined);
       },
     });
+    cb.el.disabled = isExporting;
 
     const actionsRow = document.createElement('div');
     actionsRow.className = 'clip-card__actions';
@@ -172,6 +620,7 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
     trimBtn.type = 'button';
     trimBtn.className = 'clip-card__trim';
     trimBtn.textContent = 'Trim';
+    trimBtn.disabled = isExporting;
     trimBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       const v = store.getState().video;
@@ -185,24 +634,30 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
     deleteBtn.className = 'clip-card__delete';
     deleteBtn.setAttribute('aria-label', `Delete clip ${clip.rank}`);
     deleteBtn.textContent = 'Delete';
+    deleteBtn.disabled = isExporting;
     deleteBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      void client.clipsRemove([clip.id]).then((res) => {
-        if (focusedClipId === clip.id) {
-          focusedClipId = res.clips[0]?.id ?? null;
-        }
-        store.update({ clips: res.clips, removedClips: res.removed_clips });
-        toasts.show(`Clip ${clip.rank} deleted`, 'info', 5000, {
-          label: 'Undo',
-          onClick: () => {
-            void client.clipsRestore([clip.id]).then((restored) => {
-              store.update({ clips: restored.clips, removedClips: restored.removed_clips });
-            }).catch(() => undefined);
-          },
-        });
-      }).catch((err) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        toasts.show(`Could not delete clip: ${msg}`, 'danger');
+      openConfirmModal({
+        title: 'Delete clip?',
+        message: `Are you sure you want to delete Clip ${clip.rank}? You can undo this right after deleting.`,
+        confirmLabel: 'Delete',
+        cancelLabel: 'Keep',
+        onConfirm: () => {
+          void client.clipsRemove([clip.id]).then((res) => {
+            store.update({ clips: res.clips, removedClips: res.removed_clips });
+            toasts.show(`Clip ${clip.rank} deleted`, 'info', 5000, {
+              label: 'Undo',
+              onClick: () => {
+                void client.clipsRestore([clip.id]).then((restored) => {
+                  store.update({ clips: restored.clips, removedClips: restored.removed_clips });
+                }).catch(() => undefined);
+              },
+            });
+          }).catch((err) => {
+            const msg = err instanceof Error ? err.message : String(err);
+            toasts.show(`Could not delete clip: ${msg}`, 'danger');
+          });
+        },
       });
     });
 
@@ -210,114 +665,51 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
     meta.append(dur, badge, cb.el, actionsRow);
     card.append(thumbWrap, meta);
 
-    const focusClip = (): void => {
-      if (focusedClipId !== clip.id) {
-        focusedClipId = clip.id;
-        renderExportScreen(container, store.getState(), toasts);
-      }
-    };
-    card.addEventListener('click', focusClip);
-    card.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        focusClip();
-      }
-    });
-
     grid.appendChild(card);
   });
 
-  left.append(heading, subtitleRow, grid);
+  if (clips.length === 0) {
+    const emptyState = document.createElement('div');
+    emptyState.className = 'export-empty';
 
-  // Right column: Phone preview (UI_SPEC.md section 6.3)
-  const right = document.createElement('div');
-  right.className = 'export-right';
+    const emptyTitle = document.createElement('p');
+    emptyTitle.className = 'export-empty__title';
+    emptyTitle.textContent = 'No clips left in export list';
 
-  const focusedClip = clips.find((c) => c.id === focusedClipId) ?? clips[0] ?? null;
-  const phone = document.createElement('div');
-  phone.className = 'phone-frame';
+    const emptyHint = document.createElement('p');
+    emptyHint.className = 'export-empty__hint';
+    emptyHint.textContent = state.removedClips.length > 0
+      ? 'Restore deleted clips or go back to Add video to start over.'
+      : 'Go back to Add video to analyze another clip.';
+    emptyState.append(emptyTitle, emptyHint);
 
-  const notch = document.createElement('div');
-  notch.className = 'phone-frame__notch';
-  notch.setAttribute('aria-hidden', 'true');
+    if (state.removedClips.length > 0) {
+      const restoreAllBtn = createButton({
+        label: `Restore ${plural(state.removedClips.length, 'deleted clip')}`,
+        variant: 'ghost',
+        id: 'btn-export-restore-all',
+        disabled: isExporting,
+        onClick: () => {
+          const ids = store.getState().removedClips.map((c) => c.id);
+          if (ids.length === 0) return;
+          void client.clipsRestore(ids).then((restored) => {
+            store.update({ clips: restored.clips, removedClips: restored.removed_clips });
+            toasts.show(`Restored ${plural(ids.length, 'clip')}`, 'ok');
+          }).catch((err) => {
+            const msg = err instanceof Error ? err.message : String(err);
+            toasts.show(`Could not restore clips: ${msg}`, 'danger');
+          });
+        },
+      });
+      emptyState.appendChild(restoreAllBtn.el);
+    }
 
-  const phoneScreen = document.createElement('div');
-  phoneScreen.className = 'phone-frame__screen';
-
-  if (focusedClip && state.video) {
-    const vid = document.createElement('video');
-    vid.className = 'phone-frame__media';
-    vid.src = toMediaUrl(state.video.path);
-    vid.preload = 'metadata';
-    vid.playsInline = true;
-    vid.addEventListener('loadedmetadata', () => {
-      vid.currentTime = focusedClip.start;
-    });
-    const exp = state.settings?.export;
-    void client.reframePreview({
-      aspect: exp?.aspect ?? '9:16 Vertical',
-      fit: exp?.fit ?? 'Crop to fill',
-      face_aware: exp?.face_aware ?? true,
-      output_height: exp?.output_height ?? 0,
-      t0: focusedClip.start,
-      t1: focusedClip.end,
-      t: focusedClip.start + (focusedClip.end - focusedClip.start) * 0.5,
-    }).then((ref) => {
-      const vw = state.video?.width ?? 0;
-      const vh = state.video?.height ?? 0;
-      if (vw > 0 && vh > 0 && ref.crop_rect.w > 0 && ref.crop_rect.h > 0) {
-        const cxPct = ((ref.crop_rect.x + ref.crop_rect.w * 0.5) / vw) * 100;
-        const cyPct = ((ref.crop_rect.y + ref.crop_rect.h * 0.5) / vh) * 100;
-        vid.style.objectPosition = `${cxPct.toFixed(1)}% ${cyPct.toFixed(1)}%`;
-      }
-    }).catch(() => undefined);
-    vid.addEventListener('timeupdate', () => {
-      if (vid.currentTime >= focusedClip.end) {
-        vid.pause();
-        vid.currentTime = focusedClip.start;
-        playBtn.setAttribute('aria-label', 'Play clip preview');
-        playBtn.textContent = '▶';
-      }
-    });
-
-    const phoneOverlay = document.createElement('div');
-    phoneOverlay.className = 'phone-frame__overlay';
-    const phoneHook = document.createElement('div');
-    phoneHook.className = 'phone-frame__hook';
-    const { lead, accent } = splitHookWords(focusedClip);
-    phoneHook.appendChild(buildHookMarkup(lead, accent, 'phone-frame__hook-accent'));
-    phoneOverlay.appendChild(phoneHook);
-
-    const playBtn = document.createElement('button');
-    playBtn.type = 'button';
-    playBtn.className = 'phone-frame__play-btn';
-    playBtn.setAttribute('aria-label', 'Play clip preview');
-    playBtn.textContent = '▶';
-    playBtn.addEventListener('click', () => {
-      if (vid.paused) {
-        if (vid.currentTime < focusedClip.start || vid.currentTime >= focusedClip.end) {
-          vid.currentTime = focusedClip.start;
-        }
-        void vid.play();
-        playBtn.setAttribute('aria-label', 'Pause clip preview');
-        playBtn.textContent = '❚❚';
-      } else {
-        vid.pause();
-        playBtn.setAttribute('aria-label', 'Play clip preview');
-        playBtn.textContent = '▶';
-      }
-    });
-
-    phoneScreen.append(vid, phoneOverlay, playBtn);
+    left.append(heading, subtitleRow, selectBar, emptyState);
+  } else {
+    left.append(heading, subtitleRow, selectBar, grid);
   }
 
-  phone.append(notch, phoneScreen);
-  const previewBox = document.createElement('div');
-  previewBox.className = 'export-preview-box';
-  previewBox.appendChild(phone);
-  right.appendChild(previewBox);
-
-  body.append(left, right);
+  body.append(left);
 
   // Bottom action bar (UI_SPEC.md section 6.4)
   const footer = document.createElement('footer');
@@ -325,60 +717,119 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
   const footerInner = document.createElement('div');
   footerInner.className = 'export-footer__inner';
 
-  const selectedCount = clips.filter((c) => c.approved).length;
-  const isExporting = state.activeTask?.kind === 'export';
-  const exportPct = isExporting ? Math.round((state.activeTask?.fraction ?? 0) * 100) : 0;
-
-  const downloadBtn = createButton({
-    label: isExporting ? `Downloading… ${exportPct}%` : `Download ${plural(selectedCount, 'clip')}`,
+  let isPreparingExport = false;
+  const exportBtn = createButton({
+    label: isExporting ? `Exporting… ${exportPct}%` : `Export ${plural(selectedCount, 'clip')}`,
     variant: 'export',
     id: 'btn-export-download',
     disabled: selectedCount === 0 || isExporting,
     onClick: () => {
+      if (isPreparingExport) return;
       void (async () => {
         const curState = store.getState();
         const curSettings = curState.settings;
         if (!curSettings) return;
 
-        const outDir = await resolveDefaultExportDir(curState);
-        if (!outDir) {
-          toasts.show('Choose a folder to save your clips', 'warn');
-          return;
-        }
-
-        const nextSettings = structuredClone(curSettings);
-        nextSettings.export.output_dir = outDir;
-        store.setSettings(nextSettings);
-        void client.setSettings(nextSettings).catch(() => undefined);
-
-        store.update({
-          results: [],
-          activeTask: {
-            kind: 'export',
-            stage: 'export',
-            fraction: 0,
-            message: 'Exporting clips…',
-            eta_s: null,
-          },
-        });
+        isPreparingExport = true;
+        exportBtn.setDisabled(true);
+        const restoreBtn = (): void => {
+          isPreparingExport = false;
+          const s = store.getState();
+          const stillExporting = s.activeTask?.kind === 'export';
+          const count = s.clips.filter((c) => c.approved).length;
+          exportBtn.setDisabled(count === 0 || stillExporting);
+        };
 
         try {
-          await client.exportStart(nextSettings.export, {
-            naming: curState.uiPrefs.naming,
-            conflict_mode: 'keep_both',
-          });
+          const normalizedBase = filenameInput.value.trim() || 'Clip';
+          if (normalizedBase !== filenameInput.value) {
+            filenameInput.value = normalizedBase;
+          }
+          const naming = { ...curState.uiPrefs.naming, base_name: normalizedBase };
+          if (naming.base_name !== curState.uiPrefs.naming.base_name) {
+            store.update({ uiPrefs: { ...curState.uiPrefs, naming } });
+          }
+
+          const outDir = await chooseExportDir(curState);
+          if (!outDir) {
+            toasts.show('Choose a folder to save your clips', 'info');
+            restoreBtn();
+            return;
+          }
+
+          const nextSettings = structuredClone(curSettings);
+          nextSettings.export.output_dir = outDir;
+          store.setSettings(nextSettings);
+          void client.setSettings(nextSettings).catch(() => undefined);
+
+          const runExport = async (conflictMode: 'keep_both' | 'skip' | 'replace'): Promise<void> => {
+            isPreparingExport = false;
+            store.update({
+              results: [],
+              activeTask: {
+                kind: 'export',
+                stage: 'export',
+                fraction: 0,
+                message: 'Exporting clips…',
+                eta_s: null,
+              },
+            });
+
+            try {
+              await client.exportStart(nextSettings.export, {
+                naming,
+                conflict_mode: conflictMode,
+              });
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err);
+              store.update({ activeTask: null });
+              toasts.show(`Export failed: ${msg}`, 'danger');
+            }
+          };
+
+          try {
+            const preflight = await client.exportPreflight(nextSettings.export, naming);
+            const existing = preflight.items.filter((item) => item.exists);
+            if (existing.length > 0) {
+              openConflictModal({
+                title: existing.length === 1 ? 'Clip already exists' : 'Some clips already exist',
+                message: 'These files already exist in your export folder. How would you like to proceed?',
+                filenames: existing.map((item) => item.filename),
+                allowSkip: true,
+                onResolve: (choice) => {
+                  if (choice !== 'cancel') {
+                    void runExport(choice);
+                  } else {
+                    restoreBtn();
+                  }
+                },
+              });
+              return;
+            }
+          } catch {
+            // If preflight fails unexpectedly, proceed with safe keep_both
+          }
+
+          await runExport('keep_both');
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          store.update({ activeTask: null });
           toasts.show(`Export failed: ${msg}`, 'danger');
+          restoreBtn();
         }
       })();
     },
   });
+  if (isExporting) {
+    exportBtn.el.setAttribute('aria-busy', 'true');
+  }
 
   const statusSlot = document.createElement('div');
   statusSlot.className = 'export-status';
   const okResults = state.results.filter((r) => r.ok && r.mode !== 'skipped');
+  const skippedResults = state.results.filter((r) => r.ok && r.mode === 'skipped');
+  const failedResults = state.results.filter((r) => !r.ok);
+  const folderName = state.settings?.export.output_dir?.split(/[/\\]/).filter(Boolean).pop();
+
   if (!isExporting && okResults.length > 0) {
     const checkIcon = document.createElement('span');
     checkIcon.innerHTML = `
@@ -388,7 +839,10 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
       </svg>
     `;
     const statusText = document.createElement('span');
-    statusText.textContent = 'Saved to your Viral Clips folder';
+    const baseText = folderName ? `Saved to "${folderName}"` : 'Clips exported';
+    statusText.textContent = failedResults.length > 0
+      ? `${baseText} (${failedResults.length} failed)`
+      : baseText;
 
     const revealBtn = document.createElement('button');
     revealBtn.type = 'button';
@@ -404,14 +858,131 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
     });
 
     statusSlot.append(checkIcon, statusText, revealBtn);
+  } else if (!isExporting && failedResults.length > 0) {
+    const failText = document.createElement('span');
+    failText.className = 'export-status--danger';
+    failText.textContent = `Export failed (${plural(failedResults.length, 'clip')})`;
+    statusSlot.appendChild(failText);
+  } else if (!isExporting && skippedResults.length > 0) {
+    const skipText = document.createElement('span');
+    skipText.className = 'export-status--warn';
+    skipText.textContent = 'Skipped existing files';
+    const revealBtn = document.createElement('button');
+    revealBtn.type = 'button';
+    revealBtn.className = 'export-status__reveal';
+    revealBtn.textContent = 'Open folder';
+    revealBtn.addEventListener('click', () => {
+      if (state.settings?.export.output_dir) {
+        void client.api().openPath(state.settings.export.output_dir);
+      }
+    });
+    statusSlot.append(skipText, revealBtn);
   } else {
     statusSlot.hidden = true;
   }
 
-  footerInner.append(downloadBtn.el, statusSlot);
+  const filenameGroup = document.createElement('div');
+  filenameGroup.className = 'export-filename-group';
+
+  const filenameLabel = document.createElement('label');
+  filenameLabel.className = 'export-filename-label';
+  filenameLabel.htmlFor = 'export-filename-input';
+  filenameLabel.textContent = 'File name';
+
+  const filenameInput = document.createElement('input');
+  filenameInput.type = 'text';
+  filenameInput.id = 'export-filename-input';
+  filenameInput.className = 'vvc-input export-filename-input';
+  filenameInput.placeholder = 'Clip';
+  filenameInput.value = state.uiPrefs.naming.base_name;
+  filenameInput.disabled = isExporting;
+  filenameInput.setAttribute('aria-label', 'Export file name');
+  filenameInput.addEventListener('input', () => {
+    const cur = store.getState();
+    store.update({
+      uiPrefs: {
+        ...cur.uiPrefs,
+        naming: {
+          ...cur.uiPrefs.naming,
+          base_name: filenameInput.value,
+        },
+      },
+    });
+  });
+  filenameInput.addEventListener('blur', () => {
+    const trimmed = filenameInput.value.trim() || 'Clip';
+    if (trimmed !== filenameInput.value) {
+      filenameInput.value = trimmed;
+      const cur = store.getState();
+      store.update({
+        uiPrefs: {
+          ...cur.uiPrefs,
+          naming: {
+            ...cur.uiPrefs.naming,
+            base_name: trimmed,
+          },
+        },
+      });
+    }
+  });
+
+  filenameGroup.append(filenameLabel, filenameInput);
+
+  const sourcePath = state.video?.path;
+  if (sourcePath) {
+    const fileBase = sourcePath.split(/[/\\]/).pop() ?? '';
+    const dotIdx = fileBase.lastIndexOf('.');
+    const sourceStem = (dotIdx > 0 ? fileBase.slice(0, dotIdx) : fileBase).trim();
+    if (sourceStem) {
+      const useVideoNameBtn = document.createElement('button');
+      useVideoNameBtn.type = 'button';
+      useVideoNameBtn.className = 'export-status__reveal';
+      useVideoNameBtn.textContent = 'Use video name';
+      useVideoNameBtn.title = `Use "${sourceStem}"`;
+      useVideoNameBtn.disabled = isExporting;
+      useVideoNameBtn.addEventListener('click', () => {
+        filenameInput.value = sourceStem;
+        const cur = store.getState();
+        store.update({
+          uiPrefs: {
+            ...cur.uiPrefs,
+            naming: {
+              ...cur.uiPrefs.naming,
+              base_name: sourceStem,
+            },
+          },
+        });
+      });
+      filenameGroup.appendChild(useVideoNameBtn);
+    }
+  }
+
+  const footerActions = document.createElement('div');
+  footerActions.className = 'export-footer__actions';
+  footerActions.append(exportBtn.el);
+
+  if (isExporting) {
+    const cancelExportBtn = createButton({
+      label: 'Cancel',
+      variant: 'ghost',
+      id: 'btn-export-cancel',
+      onClick: () => {
+        cancelExportBtn.setDisabled(true);
+        void client.exportCancel().catch(() => {
+          cancelExportBtn.setDisabled(false);
+        });
+      },
+    });
+    footerActions.append(cancelExportBtn.el);
+  }
+
+  footerActions.append(filenameGroup);
+
+  footerInner.append(footerActions, statusSlot);
   footer.appendChild(footerInner);
 
   screen.append(body, footer);
+  pauseActiveCardVideo();
   container.querySelectorAll<HTMLVideoElement>('video').forEach((v) => {
     v.pause();
     v.removeAttribute('src');

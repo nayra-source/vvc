@@ -4,6 +4,8 @@ export * from './Button';
 export * from './CaptionModal';
 export * from './Card';
 export * from './Checkbox';
+export * from './ConfirmModal';
+export * from './ConflictModal';
 export * from './Modal';
 export * from './ProgressBar';
 export * from './ProgressRing';

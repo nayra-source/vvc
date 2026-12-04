@@ -11,14 +11,24 @@ import subprocess
 import sys
 from pathlib import Path
 
+def _target_slug() -> str:
+    if sys.platform == "darwin":
+        return "macos-arm64"
+    if sys.platform.startswith("win"):
+        return "windows-x64"
+    return "linux-x64"
+
+
+TARGET_SLUG = _target_slug()
 ROOT = Path(__file__).resolve().parent.parent
 SPEC = ROOT / "packaging" / "pyinstaller" / "vvc-bridge.spec"
-OUT_PARENT = ROOT / "build" / "bridge" / "macos-arm64"
+OUT_PARENT = ROOT / "build" / "bridge" / TARGET_SLUG
 OUT_DIR = OUT_PARENT / "vvc-bridge"
-WORK = ROOT / "build" / "pyinstaller-work"
-VENV_DIR = ROOT / "build" / "venv-freeze-arm64"
+WORK = ROOT / "build" / f"pyinstaller-work-{TARGET_SLUG}"
+VENV_DIR = ROOT / "build" / f"venv-freeze-{TARGET_SLUG}"
 REQ_FILE = ROOT / "requirements.txt"
-STANDALONE_PY = ROOT / "build" / "python-arm64" / "python" / "bin" / "python3.12"
+PY_EXE_NAME = "python.exe" if sys.platform.startswith("win") else "python3.12"
+STANDALONE_PY = ROOT / "build" / f"python-{TARGET_SLUG}" / "python" / ("Scripts" if sys.platform.startswith("win") else "bin") / PY_EXE_NAME
 
 
 def _parse_ver(v: str) -> tuple[int, ...]:
@@ -119,7 +129,8 @@ def _prepare_clean_venv(build_py: Path, reuse: bool) -> Path:
 def _verify_bundle(bundle_dir: Path) -> None:
     if not bundle_dir.is_dir():
         raise SystemExit(f"Frozen bundle directory missing: {bundle_dir}")
-    exe = bundle_dir / "vvc-bridge"
+    exe_name = "vvc-bridge.exe" if sys.platform.startswith("win") else "vvc-bridge"
+    exe = bundle_dir / exe_name
     if not exe.is_file():
         raise SystemExit(f"Frozen executable missing: {exe}")
 
@@ -166,7 +177,8 @@ def main() -> int:
         raise SystemExit(f"Expected arm64 host, got {platform.machine()}")
 
     build_py = _resolve_build_python(args.python)
-    _check_python_minos(build_py, args.max_minos)
+    if sys.platform == "darwin":
+        _check_python_minos(build_py, args.max_minos)
 
     py = _prepare_clean_venv(build_py, reuse=args.reuse_venv)
     OUT_PARENT.mkdir(parents=True, exist_ok=True)
@@ -190,6 +202,12 @@ def main() -> int:
     ]
     print("[freeze_bridge] Running:", " ".join(cmd))
     subprocess.run(cmd, cwd=str(ROOT), env=env, check=True)
+    if sys.platform == "darwin":
+        from dedupe_macos_dylibs import dedupe_macos_libavdevice
+
+        deduped = dedupe_macos_libavdevice(OUT_DIR / "_internal")
+        if deduped:
+            print(f"[freeze_bridge] Deduplicated {deduped} macOS libavdevice dylib(s)")
     _verify_bundle(OUT_DIR)
     return 0
 

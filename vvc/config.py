@@ -254,7 +254,9 @@ def _parse_analysis_settings(data: dict[str, Any]) -> AnalysisSettings:
     device = str(data.get("device", defaults.device))
     language = data.get("language", defaults.language)
     if language is not None:
-        language = str(language)
+        language = str(language).strip()
+        if language.lower() in ("", "auto"):
+            language = None
     use_llm = bool(data.get("use_llm", defaults.use_llm))
     ollama_model = str(data.get("ollama_model", defaults.ollama_model))
     ollama_url = str(data.get("ollama_url", defaults.ollama_url))
@@ -385,6 +387,7 @@ def _parse_export_settings(data: dict[str, Any]) -> ExportSettings:
     fit = _migrate_fit(raw_fit)
 
     face_aware = bool(data.get("face_aware", defaults.face_aware))
+    speaker_focus = bool(data.get("speaker_focus", defaults.speaker_focus))
     captions = bool(data.get("captions", defaults.captions))
 
     caption_style_data = data.get("caption_style")
@@ -409,6 +412,7 @@ def _parse_export_settings(data: dict[str, Any]) -> ExportSettings:
         aspect=aspect,
         fit=fit,
         face_aware=face_aware,
+        speaker_focus=speaker_focus,
         captions=captions,
         caption_style=caption_style,
         use_hw_encoder=use_hw_encoder,
@@ -484,6 +488,7 @@ def save_settings(settings: AppSettings, path: Path) -> None:
             "aspect": settings.export.aspect,
             "fit": settings.export.fit,
             "face_aware": settings.export.face_aware,
+            "speaker_focus": settings.export.speaker_focus,
             "captions": settings.export.captions,
             "caption_style": {
                 "font": settings.export.caption_style.font,

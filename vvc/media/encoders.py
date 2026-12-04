@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import subprocess
 from functools import lru_cache
@@ -92,6 +93,19 @@ def select_video_encoder(
     raise VVCError(f"Unsupported container format for video export: '{ext}'")
 
 
+_VALID_X264_PRESETS = frozenset({
+    "ultrafast",
+    "superfast",
+    "veryfast",
+    "faster",
+    "fast",
+    "medium",
+    "slow",
+    "slower",
+    "veryslow",
+})
+
+
 def video_args(
     choice: EncoderChoice,
     quality: int,
@@ -104,9 +118,11 @@ def video_args(
     enc = choice.name
 
     if enc == "libx264":
+        env_preset = os.environ.get("VVC_X264_PRESET", "").strip().lower()
+        preset = env_preset if env_preset in _VALID_X264_PRESETS else "medium"
         return [
             "-c:v", "libx264",
-            "-preset", "medium",
+            "-preset", preset,
             "-crf", str(X264_CRF[q]),
             "-pix_fmt", "yuv420p",
         ]

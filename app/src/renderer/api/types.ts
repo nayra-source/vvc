@@ -70,6 +70,14 @@ export interface ScoredClip {
   approved: boolean;
 }
 
+export interface CachedVideoEntry {
+  path: string;
+  title: string;
+  duration: number;
+  clip_count: number;
+  created_at: number;
+}
+
 export interface AnalysisResultSummary {
   video: VideoInfo;
   whisper_model: string;
@@ -146,6 +154,7 @@ export interface ExportSettings {
   aspect: string;
   fit: string;
   face_aware: boolean;
+  speaker_focus: boolean;
   captions: boolean;
   caption_style: CaptionStyle;
   use_hw_encoder: boolean;
@@ -209,6 +218,7 @@ export interface AppInitResult {
   settings: AppSettings;
   hardware: HardwareInfoSummary | null;
   tools_ok: boolean;
+  assets_ready?: boolean;
   tools_error: string | null;
   catalog: BackendCatalog;
 }
@@ -269,9 +279,32 @@ export interface SelfTestResult {
   formatted: string;
 }
 
+export interface ProgressTelemetry {
+  subStage?: string;
+  realPercent?: number;
+  durationSec?: number;
+  sampleRateHz?: number;
+  segmentCount?: number;
+  peakCount?: number;
+  candidateCount?: number;
+  keptCount?: number;
+  timestampHint?: string;
+  clipIndex?: number;
+  totalClips?: number;
+}
+
 export type BridgeEvent =
   | { type: 'log'; kind: string; task_id?: string; level: string; text: string }
-  | { type: 'progress'; kind: string; task_id?: string; stage: string; fraction: number; message: string; eta_s: number | null }
+  | {
+      type: 'progress';
+      kind: string;
+      task_id?: string;
+      stage: string;
+      fraction: number;
+      message: string;
+      eta_s: number | null;
+      telemetry?: ProgressTelemetry;
+    }
   | { type: 'item'; kind: string; task_id?: string; name: string; payload: unknown }
   | { type: 'done'; kind: string; task_id?: string; cancelled: boolean; payload: unknown }
   | { type: 'error'; kind: string; task_id?: string; message: string; traceback: string };
@@ -440,6 +473,7 @@ export interface WindowVvcApi {
   onInitData: (cb: (data: unknown) => void) => () => void;
   onShortcut: (cb: (action: string) => void) => () => void;
   openVideoDialog: () => Promise<string | null>;
+  getPathForFile?: (file: File) => string;
   chooseFolderDialog: (initialDir?: string) => Promise<string | null>;
   revealInFolder: (targetPath: string) => Promise<void>;
   trashItem: (targetPath: string) => Promise<boolean>;

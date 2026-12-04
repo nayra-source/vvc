@@ -14,20 +14,21 @@ models
         └── platform_utils
               └── hardware
                     └── core.events
+                          ├── core.assets (zero-download provisioner)
                           ├── analysis (audio, visual, text, candidates, scoring)
-                          ├── media (probe, reframe, captions, preview, export)
+                          ├── media (probe, reframe, active_speaker, light_asd, captions, preview, export)
                           ├── download (models, formats, errors, info, plan, convert, engine, engine_mgmt)
-                          └── core.workers / cache
-                                └── bridge (JSON-RPC 2.0 sidecar) / gui (legacy)
-                                      └── Electron main + renderer / main
+                          └── core.workers / cache (PIPELINE_VERSION = 2)
+                                └── bridge (JSON-RPC 2.0 sidecar)
+                                      └── Electron main -> preload -> renderer (3-step UI)
 ```
 
 ### Architectural Contract Rules
-1. **Core / Analysis / Media have zero Tkinter dependencies**: No UI libraries (`customtkinter`, `tkinter`, `ttk`) may be imported in `vvc/models.py`, `vvc/config.py`, `vvc/analysis/`, or `vvc/media/`.
+1. **Core / Analysis / Media have zero GUI dependencies**: No UI libraries (`customtkinter`, `tkinter`, `ttk`) may be imported in `vvc/models.py`, `vvc/config.py`, `vvc/analysis/`, or `vvc/media/`.
 2. **Pathlib Only**: All filesystem interactions use `pathlib.Path` objects. Raw path strings are converted at the boundary.
 3. **No `shell=True`**: All subprocess invocations pass explicit argument lists to `subprocess.Popen` or `subprocess.run` to prevent shell injection and handle path spaces across platforms.
 4. **Cooperative Cancellation**: Long-running operations take a `CancelToken` and call `cancel.raise_if_cancelled()` at least once per frame/chunk.
-5. **No Threaded Tkinter Calls**: Background threads communicate exclusively through `UiBridge` event queues. The GUI event pump (`_pump_loop`) runs strictly on the main thread.
+5. **JSON-RPC Bridge**: Electron Main (`app/src/main/bridgeProcess.ts`) spawns `bridge/server.py` (or frozen `vvc-bridge`) and communicates over newline-delimited JSON-RPC 2.0 via `preload.ts` (`window.vvc`). Background tasks emit `progress`, `item`, `log`, `done`, and `error` events.
 
 ---
 

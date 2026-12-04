@@ -8,12 +8,17 @@ import {
   isStreamInfoSummary,
 } from './api/client';
 import type { AnalysisResultSummary, DownloadProgressPayload, ExportResult, ScoredClip, WorkspaceId } from './api/types';
-import { renderAnalyzeScreen, updateAnalyzeProgress } from './screens/analyzeScreen';
+import {
+  flushAnalyzeCaptionSettings,
+  renderAnalyzeScreen,
+  syncAnalyzeCaptionConfig,
+  updateAnalyzeProgress,
+} from './screens/analyzeScreen';
 import { renderExportScreen } from './screens/exportScreen';
 import { sanitizeFileStemClient } from './screens/sourceDownload';
 import { probeAndLoadVideo, renderSourceScreen } from './screens/sourceScreen';
 import { store, type AppStoreState } from './state/store';
-import { createAppHeader, ToastManager, type StepId } from './ui';
+import { createAppHeader, openConfirmModal, ToastManager, type StepId, type StepStatus } from './ui';
 import { plural } from './utils/format';
 
 function releaseMediaElements(root: HTMLElement): void {
@@ -32,8 +37,39 @@ function workspaceToStep(ws: WorkspaceId): StepId {
 
 function getMaxReachableStep(state: AppStoreState): StepId {
   if (state.clips.length > 0) return 3;
-  if (state.video !== null && (state.analysis !== null || state.activeTask?.kind === 'analyze')) return 2;
+  if (
+    state.video !== null &&
+    (state.workspace === 'analyze' ||
+      state.analysis !== null ||
+      state.activeTask?.kind === 'analyze' ||
+      state.analysisError !== null)
+  ) {
+    return 2;
+  }
   return 1;
+}
+
+function deriveStepStatuses(
+  state: AppStoreState,
+  currentStep: StepId,
+  maxStep: StepId,
+): Record<StepId, StepStatus> {
+  const step1: StepStatus = currentStep === 1 ? 'active' : 'completed';
+  const step2: StepStatus =
+    maxStep < 2
+      ? 'disabled'
+      : state.analysisError !== null && currentStep === 2
+        ? 'error'
+        : currentStep === 2
+          ? 'active'
+          : 'completed';
+  const step3: StepStatus =
+    maxStep < 3
+      ? 'disabled'
+      : currentStep === 3
+        ? 'active'
+        : 'completed';
+  return { 1: step1, 2: step2, 3: step3 };
 }
 
 async function bootstrap(): Promise<void> {
@@ -50,6 +86,8 @@ async function bootstrap(): Promise<void> {
   const toasts = new ToastManager();
 
   const header = createAppHeader((step) => {
+    const maxStep = getMaxReachableStep(store.getState());
+    if (step > maxStep) return;
     if (step === 1) store.setWorkspace('source');
     else if (step === 2) store.setWorkspace('analyze');
     else if (step === 3) store.setWorkspace('export');
@@ -68,15 +106,50 @@ async function bootstrap(): Promise<void> {
   let lastClipsRef: ScoredClip[] | null = null;
   let lastResultsRef: ExportResult[] | null = null;
   let lastActiveKind: string | null = null;
+  let lastAnalysisComplete = false;
+  let lastAnalysisError: string | null = null;
   let lastDlUrl = '';
+  let lastAssetStatus: string = 'idle';
+  let lastAssetError: string | null = null;
 
   const render = (state: AppStoreState): void => {
     const currentStep = workspaceToStep(state.workspace);
     const maxStep = getMaxReachableStep(state);
-    header.update(currentStep, maxStep);
+    header.update(currentStep, maxStep, deriveStepStatuses(state, currentStep, maxStep));
 
     const activeKind = state.activeTask?.kind ?? null;
-    const settingsJson = JSON.stringify(state.settings?.recent_videos ?? []);
+    const analysisComplete = state.analysis !== null;
+    const settingsJson = JSON.stringify({
+      recent_videos: state.settings?.recent_videos ?? [],
+      captions: state.settings?.export.captions ?? true,
+      caption_style: state.settings?.export.caption_style ?? null,
+      speaker_focus: state.settings?.export.speaker_focus ?? true,
+      language: state.settings?.analysis.language ?? 'en',
+    });
+
+    // Keep Creating-tab video & color pickers mounted in-place while styling captions
+    const inCreatingCaptionConfig =
+      state.workspace === 'analyze' &&
+      lastWorkspace === 'analyze' &&
+      state.video !== null &&
+      state.video.path === lastVideoPath &&
+      activeKind === null &&
+      lastActiveKind === null &&
+      !analysisComplete &&
+      !lastAnalysisComplete &&
+      state.analysisError === null &&
+      lastAnalysisError === null;
+
+    if (
+      inCreatingCaptionConfig &&
+      (settingsJson !== lastSettingsJson || state.videoThumbPath !== lastThumbPath) &&
+      syncAnalyzeCaptionConfig(mainHost, state)
+    ) {
+      lastSettingsJson = settingsJson;
+      lastThumbPath = state.videoThumbPath;
+      return;
+    }
+
     const needsFullRender =
       state.workspace !== lastWorkspace ||
       (state.video?.path ?? null) !== lastVideoPath ||
@@ -85,7 +158,22 @@ async function bootstrap(): Promise<void> {
       state.clips !== lastClipsRef ||
       state.results !== lastResultsRef ||
       activeKind !== lastActiveKind ||
+      analysisComplete !== lastAnalysisComplete ||
+      state.analysisError !== lastAnalysisError ||
+      state.assetProvisioning.status !== lastAssetStatus ||
+      state.assetProvisioning.error !== lastAssetError ||
       (state.workspace === 'source' && state.download.url !== lastDlUrl && !document.activeElement?.matches('#dl-url-input'));
+
+    if (!needsFullRender && state.workspace === 'source' && state.assetProvisioning.status === 'running') {
+      const msgEl = mainHost.querySelector<HTMLElement>('[data-testid="asset-provisioning-msg"]');
+      const fillEl = mainHost.querySelector<HTMLElement>('[data-testid="asset-provisioning-fill"]');
+      const pctEl = mainHost.querySelector<HTMLElement>('[data-testid="asset-provisioning-pct"]');
+      const pct = Math.max(4, Math.round(state.assetProvisioning.fraction * 100));
+      if (msgEl) msgEl.textContent = state.assetProvisioning.message || 'Getting things ready…';
+      if (fillEl) fillEl.style.width = `${pct}%`;
+      if (pctEl) pctEl.textContent = `${pct}%`;
+      return;
+    }
 
     if (!needsFullRender && state.workspace === 'analyze' && activeKind !== null) {
       updateAnalyzeProgress(mainHost, state);
@@ -96,7 +184,8 @@ async function bootstrap(): Promise<void> {
       const btn = mainHost.querySelector<HTMLButtonElement>('#btn-export-download');
       if (btn) {
         const pct = Math.round((state.activeTask?.fraction ?? 0) * 100);
-        btn.textContent = `Downloading… ${pct}%`;
+        btn.textContent = `Exporting… ${pct}%`;
+        btn.setAttribute('aria-busy', 'true');
       }
       return;
     }
@@ -104,6 +193,9 @@ async function bootstrap(): Promise<void> {
     if (!needsFullRender) return;
 
     if (state.workspace !== lastWorkspace) {
+      if (lastWorkspace === 'analyze') {
+        void flushAnalyzeCaptionSettings();
+      }
       releaseMediaElements(mainHost);
     }
 
@@ -114,12 +206,16 @@ async function bootstrap(): Promise<void> {
     lastClipsRef = state.clips;
     lastResultsRef = state.results;
     lastActiveKind = activeKind;
+    lastAnalysisComplete = analysisComplete;
+    lastAnalysisError = state.analysisError;
     lastDlUrl = state.download.url;
+    lastAssetStatus = state.assetProvisioning.status;
+    lastAssetError = state.assetProvisioning.error;
 
     if (state.workspace === 'source') {
       renderSourceScreen(mainHost, state, toasts);
     } else if (state.workspace === 'analyze') {
-      renderAnalyzeScreen(mainHost, state);
+      renderAnalyzeScreen(mainHost, state, toasts);
     } else {
       renderExportScreen(mainHost, state, toasts);
     }
@@ -128,31 +224,78 @@ async function bootstrap(): Promise<void> {
   store.subscribe(render);
   render(store.getState());
 
+  // Prevent Electron from navigating when a file is dropped outside the drop zone
+  window.addEventListener('dragover', (e) => {
+    e.preventDefault();
+  });
+  window.addEventListener('drop', (e) => {
+    e.preventDefault();
+  });
+
+  const handleShortcutAction = (action: string): void => {
+    const state = store.getState();
+    const maxStep = getMaxReachableStep(state);
+    if (action === 'open-video') {
+      if (state.activeTask) return;
+      if (state.workspace !== 'source') {
+        store.setWorkspace('source');
+      }
+      void client.api().openVideoDialog().then((picked) => {
+        if (picked) void probeAndLoadVideo(picked, toasts);
+      });
+    } else if (action === 'download-from-link') {
+      if (state.activeTask) return;
+      if (state.workspace !== 'source') {
+        store.setWorkspace('source');
+      }
+      requestAnimationFrame(() => {
+        const input = document.getElementById('dl-url-input') as HTMLInputElement | null;
+        input?.focus();
+        input?.select();
+      });
+    } else if (action === 'workspace:source') {
+      if (maxStep >= 1) store.setWorkspace('source');
+    } else if (action === 'workspace:analyze') {
+      if (maxStep >= 2) store.setWorkspace('analyze');
+    } else if (action === 'workspace:export') {
+      if (maxStep >= 3) store.setWorkspace('export');
+    }
+  };
+
   window.addEventListener('keydown', (e) => {
-    const tag = document.activeElement?.tagName ?? '';
-    const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'o') {
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && !e.shiftKey && e.key.toLowerCase() === 'o') {
       e.preventDefault();
-      if (store.getState().workspace === 'source') {
-        void client.api().openVideoDialog().then((picked) => {
-          if (picked) void probeAndLoadVideo(picked, toasts);
-        });
-      }
-    } else if (!typing && e.key === ' ' && store.getState().workspace === 'export') {
-      const playBtn = document.querySelector<HTMLButtonElement>('.phone-frame__play-btn');
-      if (playBtn) {
-        e.preventDefault();
-        playBtn.click();
-      }
-    } else if (e.key === 'Escape' && store.getState().activeTask) {
+      handleShortcutAction('open-video');
+    } else if (mod && e.shiftKey && e.key.toLowerCase() === 'd') {
+      e.preventDefault();
+      handleShortcutAction('download-from-link');
+    } else if (mod && !e.shiftKey && !e.altKey && (e.key === '1' || e.key === '2' || e.key === '3')) {
+      e.preventDefault();
+      if (e.key === '1') handleShortcutAction('workspace:source');
+      else if (e.key === '2') handleShortcutAction('workspace:analyze');
+      else if (e.key === '3') handleShortcutAction('workspace:export');
+    } else if (e.key === 'Escape' && store.getState().activeTask && !document.querySelector('.vvc-modal-backdrop')) {
       const kind = store.getState().activeTask?.kind ?? '';
-      if (kind.startsWith('download')) void client.downloadCancel();
-      else if (kind === 'export') void client.exportCancel();
-      else void client.analysisCancel();
+      openConfirmModal({
+        title: 'Cancel active task?',
+        message: 'A task is currently running. Are you sure you want to cancel it?',
+        confirmLabel: 'Cancel task',
+        cancelLabel: 'Continue',
+        onConfirm: () => {
+          if (kind.startsWith('download')) void client.downloadCancel();
+          else if (kind === 'export') void client.exportCancel();
+          else void client.analysisCancel();
+        },
+      });
     }
   });
 
   const api = client.api();
+
+  api.onShortcut((action) => {
+    handleShortcutAction(action);
+  });
 
   api.onBridgeStatus((raw) => {
     if (isBridgeStatus(raw)) {
@@ -168,8 +311,26 @@ async function bootstrap(): Promise<void> {
   api.onInitData((raw) => {
     if (isAppInitResult(raw)) {
       store.applyInit(raw);
-      if (!raw.tools_ok && raw.tools_error) {
-        toasts.show(raw.tools_error, 'danger');
+      if (!raw.tools_ok || raw.assets_ready === false) {
+        store.update({
+          assetProvisioning: {
+            status: 'running',
+            fraction: 0.05,
+            message: 'Getting things ready…',
+            error: null,
+          },
+        });
+        void client.assetsEnsure().catch((err) => {
+          const msg = err instanceof Error ? err.message : 'Connect to the internet to finish first-time setup.';
+          store.update({
+            assetProvisioning: {
+              status: 'error',
+              fraction: 0,
+              message: 'Internet connection needed to finish first-time setup',
+              error: msg,
+            },
+          });
+        });
       }
     }
   });
@@ -201,8 +362,23 @@ async function bootstrap(): Promise<void> {
         store.updateDownload({ progress: raw.payload as DownloadProgressPayload });
       } else if (raw.name === 'error_detail' && isDownloadUserError(raw.payload)) {
         store.updateDownload({ error: raw.payload });
+      } else if (raw.name === 'asset_warning' && raw.payload && typeof raw.payload === 'object') {
+        const w = raw.payload as { message?: unknown };
+        if (typeof w.message === 'string' && w.message) {
+          toasts.show(w.message, 'info', 6000);
+        }
       }
     } else if (raw.type === 'progress') {
+      if (raw.kind === 'assets' || raw.stage === 'assets') {
+        store.update({
+          assetProvisioning: {
+            status: 'running',
+            fraction: raw.fraction,
+            message: raw.message || 'Getting things ready…',
+            error: null,
+          },
+        });
+      }
       store.update({
         activeTask: {
           kind: raw.kind,
@@ -210,6 +386,7 @@ async function bootstrap(): Promise<void> {
           fraction: raw.fraction,
           message: raw.message,
           eta_s: raw.eta_s,
+          telemetry: raw.telemetry,
         },
       });
     } else if (raw.type === 'done') {
@@ -258,19 +435,61 @@ async function bootstrap(): Promise<void> {
       } else if (raw.kind === 'export' && Array.isArray(raw.payload)) {
         const results = raw.payload as ExportResult[];
         const okCount = results.filter((r) => r.ok && r.mode !== 'skipped').length;
+        const skippedCount = results.filter((r) => r.ok && r.mode === 'skipped').length;
+        const failedResults = results.filter((r) => !r.ok);
+        const failedCount = failedResults.length;
         store.update({
           activeTask: null,
           results,
           statusMessage: `Exported ${okCount} of ${plural(results.length, 'clip')}`,
         });
-        if (okCount > 0) {
-          toasts.show('Saved to your Viral Clips folder', 'ok');
+        const folderName = store.getState().settings?.export.output_dir?.split(/[/\\]/).filter(Boolean).pop();
+        const savedLabel = folderName ? `Saved to "${folderName}"` : 'Clips exported';
+        if (failedCount > 0) {
+          const firstErr = failedResults[0]?.error;
+          const summary = okCount > 0
+            ? `${okCount} exported, ${failedCount} failed`
+            : `Export failed${firstErr ? `: ${firstErr}` : ''}`;
+          toasts.show(summary, okCount > 0 ? 'warn' : 'danger');
+        } else if (okCount > 0) {
+          toasts.show(savedLabel, 'ok');
+        } else if (skippedCount > 0) {
+          toasts.show('All selected clips were skipped (already exist)', 'info');
         }
+      } else if (raw.kind === 'assets') {
+        store.update({
+          activeTask: null,
+          toolsOk: true,
+          toolsError: null,
+          statusMessage: 'Ready',
+          assetProvisioning: { status: 'ready', fraction: 1, message: 'All components ready', error: null },
+        });
       } else {
         store.update({ activeTask: null, statusMessage: 'Ready' });
       }
     } else if (raw.type === 'error') {
-      store.update({ activeTask: null, statusMessage: 'Error' });
+      if (raw.kind === 'assets') {
+        store.update({
+          activeTask: null,
+          statusMessage: 'Setup paused',
+          assetProvisioning: {
+            status: 'error',
+            fraction: 0,
+            message: 'Internet connection needed to finish first-time setup',
+            error: raw.message || 'Connect to the internet and click Retry to finish setup.',
+          },
+        });
+        return;
+      }
+      if (raw.kind === 'analyze') {
+        store.update({
+          activeTask: null,
+          analysisError: raw.message || 'Analysis failed. Please try again.',
+          statusMessage: 'Analysis failed',
+        });
+      } else {
+        store.update({ activeTask: null, statusMessage: 'Error' });
+      }
       if (raw.kind.startsWith('download')) {
         const curErr = store.getState().download.error;
         store.updateDownload({
