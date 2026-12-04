@@ -25,7 +25,7 @@ from vvc.analysis.candidates import generate_candidates
 from vvc.analysis.scoring import score_candidates, select_top
 from vvc.analysis.text import OllamaClient, TextScorer
 from vvc.analysis.visual import analyze_visual
-from vvc.config import default_settings, load_settings, save_settings
+from vvc.config import PIPELINE_VERSION, default_settings, load_settings, save_settings
 from vvc.core.cache import AnalysisCache
 from vvc.core.events import CancelToken, DoneEvent, Emitter, ErrorEvent, Event
 from vvc.core.workers import BackgroundTask, UiBridge
@@ -263,7 +263,7 @@ def test_cache(temp_dir: Path) -> None:
         visual=vf,
         whisper_model="base",
         language_hint="en",
-        pipeline_version=1,
+        pipeline_version=PIPELINE_VERSION,
         created_at=time.time(),
     )
 
@@ -397,7 +397,7 @@ def test_candidates_and_scoring() -> None:
         visual=vf,
         whisper_model="base",
         language_hint="en",
-        pipeline_version=1,
+        pipeline_version=PIPELINE_VERSION,
         created_at=time.time(),
     )
 
