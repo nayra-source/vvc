@@ -54,6 +54,8 @@ jobs:
 
       - name: Fetch ffmpeg, jsruntime, and base models for packaging
         shell: bash
+        env:
+          PYTHONPATH: ${{ github.workspace }}
         run: |
           "$VENV_PY" tools/fetch_ffmpeg.py
           "$VENV_PY" tools/fetch_jsruntime.py
@@ -61,11 +63,15 @@ jobs:
 
       - name: Freeze Python bridge (vvc-bridge)
         shell: bash
+        env:
+          PYTHONPATH: ${{ github.workspace }}
         run: |
           "$VENV_PY" tools/freeze_bridge.py
 
       - name: Run clean-environment smoke test on frozen bridge
         shell: bash
+        env:
+          PYTHONPATH: ${{ github.workspace }}
         run: |
           BRIDGE_BIN="build/bridge/${{ matrix.bridge_slug }}/vvc-bridge/${{ matrix.bridge_exe }}"
           FF_BIN="build/ffmpeg/${{ matrix.bridge_slug }}/ffmpeg"
@@ -85,6 +91,8 @@ jobs:
 
       - name: Audit packaged bundle
         shell: bash
+        env:
+          PYTHONPATH: ${{ github.workspace }}
         run: |
           "$VENV_PY" tools/audit_package.py
 
