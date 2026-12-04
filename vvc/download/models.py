@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from vvc.download.formats import FORMAT_SELECTOR
+
 from vvc.models import VideoInfo, VVCError
 
 INFO_MAX_AGE = 3 * 3600
@@ -84,7 +86,7 @@ class StreamInfo:
     max_width: int = 0
     max_height: int = 0
     n_streams: int = 1
-    selector: str = "bestvideo+bestaudio/best"
+    selector: str = FORMAT_SELECTOR
     copy_width: int = 0
     copy_height: int = 0
     copy_family: str = ""

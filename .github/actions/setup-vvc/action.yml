@@ -38,6 +38,9 @@ runs:
         echo "VENV_PY=$VENV_PY" >> "$GITHUB_ENV"
         echo "VVC_PYTHON=$VENV_PY" >> "$GITHUB_ENV"
         "$VENV_PY" -m pip install --upgrade pip setuptools wheel
+        if [ "$(uname -s)" != "Darwin" ]; then
+          "$VENV_PY" -m pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.1.0,<3"
+        fi
         "$VENV_PY" -m pip install -r requirements.txt
         if [ "${{ inputs.install-pyinstaller }}" = "true" ]; then
           "$VENV_PY" -m pip install pyinstaller

@@ -20,7 +20,46 @@ let mainWindow: BrowserWindow | null = null;
 let bridge: BridgeProcess | null = null;
 let windowShown = false;
 let uncaughtExceptionCount = 0;
-let activeDownloadTask = false;
+let activeTaskKind: string | null = null;
+let isQuittingConfirmed = false;
+let closePromptOpen = false;
+let bridgeShuttingDown = false;
+
+function confirmAppQuit(targetWin: BrowserWindow | null): boolean {
+  if (isQuittingConfirmed || process.env.VVC_E2E_MODE === '1') {
+    return true;
+  }
+  if (closePromptOpen) {
+    return false;
+  }
+  closePromptOpen = true;
+  try {
+    const detail = activeTaskKind
+      ? 'A task is currently in progress. Closing now will cancel it.'
+      : 'Any unsaved progress will be closed.';
+    const opts: Electron.MessageBoxSyncOptions = {
+      type: 'question',
+      title: 'Viral Video Clipper',
+      message: 'Do you want to close the Viral Video Clipper?',
+      detail,
+      buttons: ['Close', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+    };
+    const choice =
+      targetWin && !targetWin.isDestroyed()
+        ? dialog.showMessageBoxSync(targetWin, opts)
+        : dialog.showMessageBoxSync(opts);
+    if (choice === 0) {
+      isQuittingConfirmed = true;
+      activeTaskKind = null;
+      return true;
+    }
+    return false;
+  } finally {
+    closePromptOpen = false;
+  }
+}
 
 export function getUncaughtExceptionCount(): number {
   return uncaughtExceptionCount;
@@ -164,20 +203,9 @@ function createWindow(): void {
   win.on('move', persistBounds);
   win.on('close', (e) => {
     persistBounds();
-    if (activeDownloadTask && !quitting) {
-      const choice = dialog.showMessageBoxSync(win, {
-        type: 'warning',
-        buttons: ['Cancel download & quit', 'Keep downloading'],
-        defaultId: 1,
-        cancelId: 1,
-        title: 'Download in progress',
-        message: 'A video download is currently running. Cancel it and quit?',
-      });
-      if (choice === 1) {
-        e.preventDefault();
-        return;
-      }
-      activeDownloadTask = false;
+    if (!confirmAppQuit(win)) {
+      e.preventDefault();
+      return;
     }
   });
   win.on('closed', () => {
@@ -225,9 +253,12 @@ app.whenReady().then(() => {
       if (method === 'event') {
         if (typeof params === 'object' && params !== null) {
           const ev = params as Record<string, unknown>;
-          if (typeof ev.kind === 'string' && ev.kind.startsWith('download')) {
-            if (ev.type === 'progress') activeDownloadTask = true;
-            else if (ev.type === 'done' || ev.type === 'error') activeDownloadTask = false;
+          if (
+            typeof ev.kind === 'string' &&
+            (ev.kind.startsWith('download') || ev.kind === 'analyze' || ev.kind === 'export')
+          ) {
+            if (ev.type === 'progress') activeTaskKind = ev.kind;
+            else if (ev.type === 'done' || ev.type === 'error') activeTaskKind = null;
           }
           if (ev.type === 'item' && ev.name === 'clip_exported' && typeof ev.payload === 'object' && ev.payload !== null) {
             const p = (ev.payload as Record<string, unknown>).path;
@@ -270,12 +301,7 @@ app.whenReady().then(() => {
   bridge.start();
 });
 
-app.on('before-quit', () => {
-  bridge?.shutdown();
-});
-
 app.on('window-all-closed', () => {
-  bridge?.shutdown();
   if (process.platform !== 'darwin') {
     app.quit();
   }
@@ -288,11 +314,16 @@ app.on('activate', () => {
   }
 });
 
-let quitting = false;
 app.on('before-quit', (e) => {
-  if (quitting || !bridge) return;
+  if (!confirmAppQuit(mainWindow)) {
+    e.preventDefault();
+    return;
+  }
+  if (bridgeShuttingDown || !bridge) {
+    return;
+  }
   e.preventDefault();
-  quitting = true;
+  bridgeShuttingDown = true;
   void bridge.shutdown().finally(() => {
     app.quit();
   });

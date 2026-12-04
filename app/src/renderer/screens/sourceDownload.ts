@@ -1,12 +1,69 @@
 import { client, toMediaUrl } from '../api/client';
-import type { StreamInfoSummary } from '../api/types';
+import type { DownloadProgressPayload, StreamInfoSummary } from '../api/types';
 import { store, type AppStoreState } from '../state/store';
-import { createButton, createModal, createProgressBar, openConfirmModal, openConflictModal, type ModalHandle, type ToastManager } from '../ui';
+import { createButton, createModal, createProgressBar, openConfirmModal, openConflictModal, type ModalHandle, type ProgressBarHandle, type ToastManager } from '../ui';
+import { probeAndLoadVideo } from './sourceScreen';
 
 let activeModal: ModalHandle | null = null;
 let modalContainer: HTMLDivElement | null = null;
+let activeProgressBar: ProgressBarHandle | null = null;
+let activeProgressStageEl: HTMLSpanElement | null = null;
+let activeProgressPctEl: HTMLSpanElement | null = null;
+let activeProgressMetaEl: HTMLDivElement | null = null;
+let lastRenderedFetchKey = '';
+let maxDlPct = 0;
 let selectedCap: number | null = null;
 let selectedMode: 'auto' | 'copy' = 'auto';
+
+function fmtBytesMb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function fmtSpeed(bps: number): string {
+  const mbps = bps / (1024 * 1024);
+  if (mbps >= 1) return `${mbps.toFixed(1)} MB/s`;
+  return `${Math.round(bps / 1024)} KB/s`;
+}
+
+function fmtEta(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  if (s < 60) return `${s}s left`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}m ${rem}s left`;
+}
+
+function formatStageLabel(stage: string | undefined): string {
+  if (!stage || stage === 'starting') return 'Preparing download…';
+  if (stage === 'video') return 'Downloading video…';
+  if (stage === 'audio') return 'Downloading audio…';
+  if (stage === 'merging' || stage === 'postprocess') return 'Merging video & audio…';
+  if (stage === 'convert') return 'Finalizing video…';
+  if (stage === 'verify') return 'Verifying output…';
+  return 'Downloading…';
+}
+
+function formatProgressMeta(p: DownloadProgressPayload | null | undefined): string {
+  if (!p) return 'Connecting to source…';
+  if (p.stage === 'merging' || p.stage === 'postprocess') return 'Combining video and original audio…';
+  if (p.stage === 'convert') return 'Preparing high-quality .mov container…';
+  if (p.stage === 'verify') return 'Checking saved file…';
+  const parts: string[] = [];
+  if (p.downloaded_bytes > 0) {
+    parts.push(
+      p.total_bytes && p.total_bytes > 0
+        ? `${fmtBytesMb(p.downloaded_bytes)} / ${fmtBytesMb(p.total_bytes)}`
+        : fmtBytesMb(p.downloaded_bytes),
+    );
+  }
+  if (p.speed_bps && p.speed_bps > 0) {
+    parts.push(fmtSpeed(p.speed_bps));
+  }
+  if (p.eta_s !== null && p.eta_s !== undefined && p.eta_s > 0) {
+    parts.push(fmtEta(p.eta_s));
+  }
+  return parts.length > 0 ? parts.join(' · ') : 'Downloading…';
+}
 
 function fmtDuration(sec: number): string {
   const s = Math.max(0, Math.round(sec));
@@ -113,12 +170,63 @@ function pickDefaultCap(options: QualityOption[]): number | null {
 function renderModalBody(state: AppStoreState, toasts: ToastManager): void {
   if (!modalContainer) return;
   const dl = state.download;
+  const isDownloading = state.activeTask?.kind === 'download';
+  const isCompleted = dl.result !== null && !isDownloading && !dl.error;
+  const isLocked = isDownloading || isCompleted;
+
+  // Update active download progress bar in-place so CSS width transition & sweep animation stay smooth
+  const rawFrac = Math.max(dl.progress?.fraction ?? 0, isDownloading ? (state.activeTask?.fraction ?? 0) : 0);
+  const rawPct = Math.max(0, Math.min(100, Math.round(rawFrac * 100)));
+  if (isDownloading) {
+    maxDlPct = Math.max(maxDlPct, rawPct);
+  } else {
+    maxDlPct = 0;
+  }
+  const pct = maxDlPct;
+  const renderKey = `${dl.fetchState}:${dl.summary?.url ?? ''}:${dl.summary?.thumbnail_path ?? ''}:${dl.folder ?? ''}:${dl.error?.message ?? ''}:${isDownloading}:${isCompleted}`;
+
+  if (
+    isDownloading &&
+    renderKey === lastRenderedFetchKey &&
+    activeProgressBar &&
+    activeProgressBar.el.isConnected
+  ) {
+    activeProgressBar.setProgress(pct);
+    if (activeProgressStageEl) {
+      activeProgressStageEl.textContent = formatStageLabel(dl.progress?.stage ?? state.activeTask?.stage);
+    }
+    if (activeProgressPctEl) {
+      activeProgressPctEl.textContent = `${pct}%`;
+    }
+    if (activeProgressMetaEl) {
+      activeProgressMetaEl.textContent = formatProgressMeta(dl.progress);
+    }
+    return;
+  }
+
+  lastRenderedFetchKey = renderKey;
+  activeProgressBar = null;
+  activeProgressStageEl = null;
+  activeProgressPctEl = null;
+  activeProgressMetaEl = null;
   modalContainer.replaceChildren();
 
   if (dl.fetchState === 'fetching' && !dl.summary) {
     const loading = document.createElement('div');
-    loading.className = 't-helper';
-    loading.textContent = 'Fetching video information…';
+    loading.className = 'dl-fetching';
+    const spinner = document.createElement('span');
+    spinner.className = 'dl-spinner';
+    spinner.setAttribute('aria-hidden', 'true');
+    const textWrap = document.createElement('div');
+    textWrap.className = 'dl-fetching__text';
+    const title = document.createElement('span');
+    title.className = 'dl-fetching__title';
+    title.textContent = 'Fetching video details…';
+    const sub = document.createElement('span');
+    sub.className = 'dl-fetching__sub';
+    sub.textContent = 'Checking available qualities and duration';
+    textWrap.append(title, sub);
+    loading.append(spinner, textWrap);
     modalContainer.appendChild(loading);
     return;
   }
@@ -184,6 +292,7 @@ function renderModalBody(state: AppStoreState, toasts: ToastManager): void {
     const qualSelect = document.createElement('select');
     qualSelect.id = 'dl-quality-select';
     qualSelect.className = 'vvc-select';
+    qualSelect.disabled = isLocked;
     options.forEach((opt) => {
       const o = document.createElement('option');
       o.value = opt.cap === null ? '' : String(opt.cap);
@@ -219,6 +328,7 @@ function renderModalBody(state: AppStoreState, toasts: ToastManager): void {
   const changeBtn = createButton({
     label: 'Change',
     variant: 'ghost',
+    disabled: isLocked,
     onClick: () => {
       void (async () => {
         const picked = await client.api().chooseFolderDialog(dl.folder ?? undefined);
@@ -234,16 +344,71 @@ function renderModalBody(state: AppStoreState, toasts: ToastManager): void {
   modalContainer.appendChild(folderField);
 
   // Download progress
-  const isDownloading = state.activeTask?.kind === 'download';
   if (isDownloading) {
-    const pct = Math.round((dl.progress?.fraction ?? state.activeTask?.fraction ?? 0) * 100);
+    const card = document.createElement('div');
+    card.className = 'dl-progress-card';
+    card.setAttribute('aria-live', 'polite');
+
+    const head = document.createElement('div');
+    head.className = 'dl-progress-card__head';
+
+    const stageWrap = document.createElement('span');
+    stageWrap.className = 'dl-progress-card__stage';
+    const dot = document.createElement('span');
+    dot.className = 'dl-progress-card__dot';
+    dot.setAttribute('aria-hidden', 'true');
+    const stageText = document.createElement('span');
+    stageText.textContent = formatStageLabel(dl.progress?.stage);
+    stageWrap.append(dot, stageText);
+
+    const pctEl = document.createElement('span');
+    pctEl.className = 'dl-progress-card__pct';
+    pctEl.textContent = `${pct}%`;
+
+    head.append(stageWrap, pctEl);
+
     const bar = createProgressBar(pct);
     bar.el.style.width = '100%';
-    const status = document.createElement('div');
-    status.className = 't-helper';
-    status.setAttribute('aria-live', 'polite');
-    status.textContent = `Downloading… ${pct}%`;
-    modalContainer.append(bar.el, status);
+
+    const metaEl = document.createElement('div');
+    metaEl.className = 'dl-progress-card__meta';
+    metaEl.textContent = formatProgressMeta(dl.progress);
+
+    card.append(head, bar.el, metaEl);
+    modalContainer.appendChild(card);
+
+    activeProgressBar = bar;
+    activeProgressStageEl = stageText;
+    activeProgressPctEl = pctEl;
+    activeProgressMetaEl = metaEl;
+  } else if (isCompleted && dl.result) {
+    const doneCard = document.createElement('div');
+    doneCard.className = 'dl-done-card';
+    doneCard.dataset.testid = 'dl-completed-card';
+
+    const tick = document.createElement('div');
+    tick.className = 'dl-done-card__tick';
+    tick.dataset.testid = 'dl-done-tick';
+    tick.setAttribute('aria-hidden', 'true');
+    tick.innerHTML = `
+      <svg width="42" height="42" viewBox="0 0 42 42" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <circle cx="21" cy="21" r="19" stroke="var(--select-blue)" stroke-width="2.5" fill="rgba(78, 168, 222, 0.14)"/>
+        <path d="M12.5 21.5L18.2 27.2L29.5 15.8" stroke="var(--select-blue)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    `;
+
+    const doneTitle = document.createElement('div');
+    doneTitle.className = 'dl-done-card__title';
+    doneTitle.textContent = 'Video downloaded';
+
+    const fileName = dl.result.path.split(/[/\\]/).pop() ?? dl.result.path;
+    const doneSub = document.createElement('div');
+    doneSub.className = 'dl-done-card__sub';
+    doneSub.textContent = fileName;
+    doneSub.title = dl.result.path;
+
+    doneCard.append(tick, doneTitle, doneSub);
+    modalContainer.appendChild(doneCard);
   }
 }
 
@@ -299,20 +464,31 @@ export async function openDownloadModal(url: string, toasts: ToastManager): Prom
     label: 'Cancel',
     variant: 'ghost',
     onClick: () => {
-      if (store.getState().activeTask?.kind.startsWith('download')) {
-        openConfirmModal({
-          title: 'Cancel download?',
-          message: 'A download is currently in progress. Are you sure you want to cancel it?',
-          confirmLabel: 'Cancel download',
-          cancelLabel: 'Continue',
-          onConfirm: () => {
-            void client.downloadCancel();
-            activeModal?.close();
-          },
-        });
+      const st = store.getState();
+      const isDownloading = st.activeTask?.kind === 'download';
+      const isFetching = st.activeTask?.kind === 'download_fetch';
+      const hasPreview = st.download.summary !== null;
+
+      if (!isDownloading && !isFetching && !hasPreview) {
+        activeModal?.close();
         return;
       }
-      activeModal?.close();
+
+      openConfirmModal({
+        title: isDownloading ? 'Cancel download?' : 'Cancel video download?',
+        message: isDownloading
+          ? 'Your video download is currently in progress. Are you sure you want to cancel and discard it?'
+          : 'Are you sure you want to cancel? This video will not be downloaded.',
+        confirmLabel: isDownloading ? 'Yes, cancel download' : 'Yes, cancel',
+        cancelLabel: isDownloading ? 'Keep downloading' : 'Go back',
+        variant: 'danger',
+        onConfirm: () => {
+          if (isDownloading || isFetching) {
+            void client.downloadCancel();
+          }
+          activeModal?.close();
+        },
+      });
     },
   });
 
@@ -381,20 +557,55 @@ export async function openDownloadModal(url: string, toasts: ToastManager): Prom
     },
   });
 
-  footer.append(cancelBtn.el, downloadBtn.el);
+  const closeDoneBtn = createButton({
+    label: 'Close',
+    variant: 'ghost',
+    id: 'btn-dl-close',
+    onClick: () => {
+      activeModal?.close();
+    },
+  });
+  closeDoneBtn.el.hidden = true;
+
+  const createClipsBtn = createButton({
+    label: 'Create viral clips',
+    variant: 'sm',
+    id: 'btn-dl-create-clips',
+    onClick: () => {
+      void (async () => {
+        const dlRes = store.getState().download.result;
+        activeModal?.close();
+        if (dlRes?.path && store.getState().video?.path !== dlRes.path) {
+          await probeAndLoadVideo(dlRes.path, toasts, {
+            kind: 'link',
+            site: store.getState().download.summary?.site || 'Web',
+            url: store.getState().download.url,
+          });
+        }
+        if (store.getState().video) {
+          store.update({ analysisError: null });
+          store.setWorkspace('analyze');
+        }
+      })();
+    },
+  });
+  createClipsBtn.el.hidden = true;
+
+  footer.append(cancelBtn.el, downloadBtn.el, closeDoneBtn.el, createClipsBtn.el);
 
   const sync = (st: AppStoreState): void => {
     renderModalBody(st, toasts);
     const isBusy = st.activeTask?.kind.startsWith('download') ?? false;
+    const isDone = st.download.result !== null && !isBusy && !st.download.error;
+    cancelBtn.el.hidden = isDone;
+    downloadBtn.el.hidden = isDone;
+    closeDoneBtn.el.hidden = !isDone;
+    createClipsBtn.el.hidden = !isDone;
     downloadBtn.setDisabled(!st.download.summary || !st.download.folder || isBusy);
     downloadBtn.setLabel(isBusy ? 'Downloading…' : 'Download');
   };
 
   const unsub = store.subscribe((st) => {
-    if (st.download.result && !st.activeTask) {
-      activeModal?.close();
-      return;
-    }
     sync(st);
   });
 
@@ -408,6 +619,12 @@ export async function openDownloadModal(url: string, toasts: ToastManager): Prom
       unsub();
       activeModal = null;
       modalContainer = null;
+      activeProgressBar = null;
+      activeProgressStageEl = null;
+      activeProgressPctEl = null;
+      activeProgressMetaEl = null;
+      lastRenderedFetchKey = '';
+      maxDlPct = 0;
     },
   });
 

@@ -309,6 +309,24 @@ def test_no_forbidden_imports() -> None:
                     assert not node.module.startswith(bad), f"{py_file.name} imports {node.module}"
 
 
+def test_original_audio_preferred_over_dubbed() -> None:
+    import yt_dlp
+    from vvc.download.formats import build_copy_selector, build_selector
+
+    formats = [
+        {"format_id": "251-drc", "ext": "webm", "vcodec": "none", "acodec": "opus", "abr": 135, "format_note": "medium, Hindi (auto-dubbed)", "url": "https://example.com/a1"},
+        {"format_id": "251", "ext": "webm", "vcodec": "none", "acodec": "opus", "abr": 128, "format_note": "medium, original (default)", "url": "https://example.com/a2"},
+        {"format_id": "137", "ext": "mp4", "vcodec": "avc1.640028", "acodec": "none", "height": 1080, "vbr": 2000, "url": "https://example.com/v1"},
+    ]
+    ydl = yt_dlp.YoutubeDL({"quiet": True})
+    for sel in (build_selector(1080), build_selector(None), build_copy_selector(1080)):
+        fn = ydl.build_format_selector(sel)
+        picked = list(fn({"formats": formats, "incomplete_formats": False}))
+        assert picked, f"No format picked for {sel}"
+        audio = picked[0]["requested_formats"][1]
+        assert audio["format_id"] == "251", f"Expected original audio 251, got {audio}"
+
+
 def main() -> int:
     tests = [
         test_normalize_url_and_classify,
@@ -317,6 +335,7 @@ def main() -> int:
         test_sparse_and_live_states,
         test_friendly_error_taxonomy,
         test_no_forbidden_imports,
+        test_original_audio_preferred_over_dubbed,
     ]
     for fn in tests:
         fn()

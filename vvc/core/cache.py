@@ -23,6 +23,52 @@ from vvc.models import (
 )
 
 
+def _transcript_to_dict(transcript: Transcript) -> dict[str, Any]:
+    return {
+        "language": str(transcript.language),
+        "segments": [
+            {
+                "text": str(seg.text),
+                "start": float(seg.start),
+                "end": float(seg.end),
+                "words": [
+                    {
+                        "text": str(w.text),
+                        "start": float(w.start),
+                        "end": float(w.end),
+                        "prob": float(w.prob),
+                    }
+                    for w in seg.words
+                ],
+            }
+            for seg in transcript.segments
+        ],
+    }
+
+
+def _transcript_from_dict(t_dict: dict[str, Any]) -> Transcript:
+    segments: list[Segment] = []
+    for s in t_dict.get("segments", []):
+        words = [
+            Word(
+                text=str(w["text"]),
+                start=float(w["start"]),
+                end=float(w["end"]),
+                prob=float(w.get("prob", 1.0)),
+            )
+            for w in s.get("words", [])
+        ]
+        segments.append(
+            Segment(
+                text=str(s["text"]),
+                start=float(s["start"]),
+                end=float(s["end"]),
+                words=words,
+            )
+        )
+    return Transcript(language=str(t_dict.get("language", "")), segments=segments)
+
+
 def result_to_dict(result: AnalysisResult) -> dict[str, Any]:
     """Serialize metadata portions of AnalysisResult to a JSON-compatible dictionary."""
     return {
@@ -43,25 +89,10 @@ def result_to_dict(result: AnalysisResult) -> dict[str, Any]:
             "bit_rate": int(result.video.bit_rate),
             "rotation": int(result.video.rotation),
         },
-        "transcript": {
-            "language": str(result.transcript.language),
-            "segments": [
-                {
-                    "text": str(seg.text),
-                    "start": float(seg.start),
-                    "end": float(seg.end),
-                    "words": [
-                        {
-                            "text": str(w.text),
-                            "start": float(w.start),
-                            "end": float(w.end),
-                            "prob": float(w.prob),
-                        }
-                        for w in seg.words
-                    ],
-                }
-                for seg in result.transcript.segments
-            ],
+        "transcript": _transcript_to_dict(result.transcript),
+        "translations": {
+            str(lang): _transcript_to_dict(tr)
+            for lang, tr in (result.translations or {}).items()
         },
         "audio": {
             "hop_s": float(result.audio.hop_s),
@@ -98,27 +129,13 @@ def result_from_dict(
         rotation=int(v_dict.get("rotation", 0)),
     )
 
-    t_dict = meta["transcript"]
-    segments: list[Segment] = []
-    for s in t_dict["segments"]:
-        words = [
-            Word(
-                text=str(w["text"]),
-                start=float(w["start"]),
-                end=float(w["end"]),
-                prob=float(w.get("prob", 1.0)),
-            )
-            for w in s.get("words", [])
-        ]
-        segments.append(
-            Segment(
-                text=str(s["text"]),
-                start=float(s["start"]),
-                end=float(s["end"]),
-                words=words,
-            )
-        )
-    transcript = Transcript(language=str(t_dict["language"]), segments=segments)
+    transcript = _transcript_from_dict(meta["transcript"])
+    raw_translations = meta.get("translations") or {}
+    translations: dict[str, Transcript] = {
+        str(lang): _transcript_from_dict(tr_dict)
+        for lang, tr_dict in raw_translations.items()
+        if isinstance(tr_dict, dict)
+    }
 
     a_dict = meta["audio"]
     audio = AudioFeatures(
@@ -154,6 +171,7 @@ def result_from_dict(
         language_hint=meta.get("language_hint"),
         pipeline_version=int(meta["pipeline_version"]),
         created_at=float(meta["created_at"]),
+        translations=translations,
     )
 
 
@@ -471,7 +489,68 @@ class AnalysisCache:
                     removed += 1
             except Exception:
                 continue
+        tr_dir = self._analysis_dir / "translations"
+        if tr_dir.is_dir():
+            for tr_file in list(tr_dir.glob("*.json")):
+                try:
+                    raw = json.loads(tr_file.read_text(encoding="utf-8"))
+                    v_path = str(raw.get("video_path") or "")
+                    if v_path and str(Path(v_path).resolve()) == target_resolved:
+                        tr_file.unlink(missing_ok=True)
+                        removed += 1
+                except Exception:
+                    continue
         return removed
+
+    def _translation_path(
+        self,
+        video: Path,
+        whisper_model: str,
+        target_lang: str,
+        engine: str,
+    ) -> Path:
+        base_key = self.key(video, whisper_model, None)
+        safe_lang = "".join(c for c in target_lang.lower() if c.isalnum() or c in ("-", "_")) or "unknown"
+        safe_eng = "".join(c for c in engine.lower() if c.isalnum() or c in ("-", "_")) or "none"
+        return self._analysis_dir / "translations" / f"{base_key}_{safe_lang}_{safe_eng}.json"
+
+    def save_translation(
+        self,
+        video: Path,
+        whisper_model: str,
+        target_lang: str,
+        engine: str,
+        transcript: Transcript,
+    ) -> None:
+        """Persist a translated transcript separately from Whisper/visual analysis cache."""
+        tr_path = self._translation_path(video, whisper_model, target_lang, engine)
+        tr_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "video_path": str(video.resolve()),
+            "target_lang": target_lang,
+            "engine": engine,
+            "transcript": _transcript_to_dict(transcript),
+        }
+        tr_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    def load_translation(
+        self,
+        video: Path,
+        whisper_model: str,
+        target_lang: str,
+        engine: str,
+    ) -> Transcript | None:
+        """Load a separately cached translated transcript keyed by (target_lang, engine)."""
+        tr_path = self._translation_path(video, whisper_model, target_lang, engine)
+        if not tr_path.is_file():
+            return None
+        try:
+            raw = json.loads(tr_path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict) or not isinstance(raw.get("transcript"), dict):
+                return None
+            return _transcript_from_dict(raw["transcript"])
+        except Exception:
+            return None
 
     def clear_all(self) -> int:
         """Alias for clear(). Remove all cached analysis entries."""

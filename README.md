@@ -9,8 +9,10 @@
 </p>
 
 <p align="center">
+  <a href="#system-requirements">System Requirements</a> ·
   <a href="#install--run-on-each-os">Install & Run</a> ·
-  <a href="#upgrading--breaking-changes-v130">Upgrading</a> ·
+  <a href="#local-ai-setup-ollama--qwen-25">Ollama Setup</a> ·
+  <a href="#upgrading--breaking-changes-v131">Upgrading</a> ·
   <a href="#how-the-automation-works">How it works</a> ·
   <a href="#build-from-source">Build from source</a> ·
   <a href="#troubleshooting">Troubleshooting</a>
@@ -25,9 +27,26 @@ Everything runs **100% locally**. Your videos are never uploaded anywhere, and t
 | | |
 |---|---|
 | **Works on** | macOS (`arm64`), Windows (`x64`), and Linux (`x64`) |
-| **Installers** | macOS (`.dmg` / `.zip`), Windows (`.exe` NSIS), Linux (`.AppImage`) |
+| **Installers** | macOS (`.dmg` / `.zip`), Windows (`.exe` NSIS), Linux (`.AppImage`, `< 2 GB` with CPU-only PyTorch) |
 | **Cost** | Free. No account or login |
 | **Internet** | Needed once on first run if any runtime tool/model is downloaded, and for **Paste link** downloads; offline thereafter |
+
+---
+
+## System Requirements
+
+| Component | Minimum | Recommended |
+|---|---|---|
+| **macOS** | macOS 12 Monterey or later (`arm64` Apple Silicon; `x64` Intel via source build) | macOS 14+ on Apple Silicon (M1 / M2 / M3 / M4) |
+| **Windows** | Windows 10 64-bit (`21H2+`, `x64`) | Windows 11 (`x64`) |
+| **Linux** | Ubuntu 22.04+, Debian 12+, Fedora 38+, or equivalent 64-bit distro (`x86_64`, `glibc` 2.35+, FUSE2 for `.AppImage`) | Ubuntu 22.04 / 24.04 LTS (`x86_64`) |
+| **Processor (CPU)** | 4-core 64-bit CPU | 6+ cores or Apple Silicon (faster local analysis & 1080p clip rendering) |
+| **Memory (RAM)** | 8 GB RAM | 16 GB RAM (recommended when running local Whisper + Ollama together) |
+| **Storage** | ~3 GB free space (app bundle, speech/vision models, and video cache) | 10 GB+ SSD free space (for 1080p / 4K source videos and exports) |
+| **GPU (Optional)** | Not required — runs 100% on CPU | Apple Silicon Metal or NVIDIA/AMD GPU (hardware video encoding + faster optional Ollama) |
+
+- **Internet & First-Time Setup:** Internet is required once on first launch only if any speech/vision model (~140–500 MB) needs to be downloaded, and whenever using **Paste link** downloads (`yt-dlp`). Local video analysis and exporting work **100% offline** afterward.
+- **Optional Local AI:** [Ollama](#local-ai-setup-ollama--qwen-25) with `qwen2.5:3b` enables offline AI viral-hook scoring and local multi-language caption translation.
 
 ---
 
@@ -36,16 +55,16 @@ Everything runs **100% locally**. Your videos are never uploaded anywhere, and t
 ### macOS (Apple Silicon)
 1. **Download:** Grab `vvc-1.3.1-macos-arm64.dmg` (or `.zip`) from [**GitHub Releases**](https://github.com/nayra-source/vvc/releases/latest).
 2. **Install & Launch:** Open the `.dmg` and drag **Viral Video Clipper** to **Applications**. On first launch, unsigned/ad-hoc builds trigger Gatekeeper — open **System Settings → Privacy & Security** and click **Open Anyway** once.
-3. **First-Run Auto-Setup:** VVC checks for FFmpeg, Deno, YuNet, Light-ASD, and Whisper `base` in your per-user app-data folder (`~/Library/Application Support/ViralVideoClipper`). Any missing component is downloaded automatically once with a *"Getting things ready…"* progress bar; subsequent runs work completely offline.
+3. **First-Run Auto-Setup:** VVC checks for FFmpeg, Deno, YuNet, Light-ASD, and Whisper `base` in your per-user app-data folder (`~/Library/Application Support/ViralVideoClipper`). Any missing component is downloaded automatically once with live MB/percentage progress; once finished, click **Close** on the completion card to continue. Subsequent runs work offline.
 4. **Create Clips (3 Steps):**
-   - **Step 1 — Add video:** Drag & drop a video file (`Cmd+O`), pick a recent video, or paste a public URL (`Cmd+Shift+D`). Click **Create my clips**.
-   - **Step 2 — Creating:** Wait while VVC transcribes speech, tracks speakers, and ranks moments. It advances automatically at 100%.
-   - **Step 3 — Export:** Play any clip inline directly inside its card (`Space` toggles play/pause; only one plays at a time), adjust **Trim**, click **Customize captions** for colors/position, **Delete** (+ **Undo**) unwanted clips, and click **Export N clips**.
+   - **Step 1 — Add video:** Drag & drop a video file (`Cmd+O`), pick a recent video, or paste a public URL (`Cmd+Shift+D`). Link downloads preserve the creator's original audio track (avoiding auto-dubbed tracks), show live progress, and let you launch **Create Viral Clips** directly.
+   - **Step 2 — Creating:** Preview caption styles and language, check the live **Ollama** status banner, and click **Create Clips**. VVC transcribes speech, tracks speakers, pre-generates multi-language captions, and ranks moments.
+   - **Step 3 — Export:** Play any clip inline inside its card (`Space` toggles play/pause), switch the **Caption language** dropdown for instant zero-reload caption & hook updates, adjust **Trim**, click **Customize captions** for colors/position, **Delete** (+ **Undo**) unwanted clips, and click **Export N clips** (with burned-in `.ass` subtitles in your chosen language).
 5. **Storage Locations:**
    - **Exports:** `~/Movies/Viral Clips` (or the folder you pick)
    - **App Data & Models:** `~/Library/Application Support/ViralVideoClipper/`
    - **Cache & Logs:** `~/Library/Caches/ViralVideoClipper/` and `~/Library/Logs/ViralVideoClipper/`
-6. **Troubleshooting & Cache Reset:** If offline on first run, connect to the internet and click **Retry setup**. To reset cached analyses/models, delete `~/Library/Caches/ViralVideoClipper/`.
+6. **Troubleshooting & Cache Reset:** If offline on first run, connect to the internet and click **Retry setup**. Use **Clear Cache** on the **Add video** screen to cleanly reset cached analyses, previews, and active session state without deleting downloaded AI models.
 
 ### Windows (64-bit)
 1. **Download:** Grab `vvc-1.3.1-windows-x64.exe` from [**GitHub Releases**](https://github.com/nayra-source/vvc/releases/latest).
@@ -76,11 +95,70 @@ Everything runs **100% locally**. Your videos are never uploaded anywhere, and t
 
 ---
 
+## Local AI Setup (Ollama + Qwen 2.5)
+
+VVC works out of the box without Ollama using fast local heuristic scoring and automatic translation fallback. Installing **Ollama** with **Qwen 2.5 (`qwen2.5:3b`)** enables **100% offline local LLM hook scoring** and **local multi-language caption translation**.
+
+VVC automatically checks `http://localhost:11434` and displays a live **Ollama is connected** / **Ollama is not connected** status banner on the **Creating** screen.
+
+### macOS
+1. Install Ollama via Homebrew or the official installer from [ollama.com](https://ollama.com):
+   ```bash
+   brew install ollama
+   ```
+2. Start the Ollama service (or open the Ollama desktop app):
+   ```bash
+   brew services start ollama
+   # or run in foreground: ollama serve
+   ```
+3. Pull the default Qwen 2.5 model:
+   ```bash
+   ollama pull qwen2.5:3b
+   ```
+
+### Windows
+1. Install Ollama via `winget` or the official Windows installer from [ollama.com](https://ollama.com):
+   ```powershell
+   winget install Ollama.Ollama
+   ```
+2. Launch **Ollama** from the Start Menu (it runs in the system tray), or start it manually in PowerShell:
+   ```powershell
+   ollama serve
+   ```
+3. Pull the default Qwen 2.5 model:
+   ```powershell
+   ollama pull qwen2.5:3b
+   ```
+
+### Linux
+1. Install Ollama using the official install script:
+   ```bash
+   curl -fsSL https://ollama.com/install.sh | sh
+   ```
+2. Enable and start the systemd service (or run `ollama serve`):
+   ```bash
+   sudo systemctl enable --now ollama
+   ```
+3. Pull the default Qwen 2.5 model:
+   ```bash
+   ollama pull qwen2.5:3b
+   ```
+
+### Verify Ollama is Ready
+Run these commands on any OS to confirm `qwen2.5:3b` is installed and the local server is responding:
+```bash
+ollama list
+curl http://localhost:11434/api/tags
+```
+
+---
+
 ## Upgrading & Breaking Changes (v1.3.1)
 
-- **`PIPELINE_VERSION` 1 → 2:** Analysis caches created by v1.x are automatically invalidated and purged on next save. Previously analyzed videos show *"Re-analyzing (app updated)..."* on first run and will take full analysis time once.
-- **`ExportSettings.speaker_focus` (`bool = True`):** Smart Speaker Focus (Light-ASD active-speaker reframing) is now enabled by default. Old saved settings files load safely with `speaker_focus = True`, and you can toggle it anytime on the Export screen.
-- **Legacy Tk GUI Removed from Dependencies:** `customtkinter` has been removed from `requirements.txt` and `pyproject.toml`. The Electron + TypeScript UI is the sole supported desktop frontend.
+- **`PIPELINE_VERSION` 4:** Analysis caches from older versions are automatically invalidated on next save so videos are re-analyzed with pre-generated multi-language captions.
+- **`ExportSettings.speaker_focus` (`bool = True`):** Smart Speaker Focus (Light-ASD active-speaker reframing) is enabled by default and can be toggled anytime on the Export screen.
+- **Quit Confirmation & Clean Shutdown:** Closing the window or pressing `Cmd+Q` / `Ctrl+Q` prompts a native confirmation dialog so active downloads, analyses, or exports are never cancelled accidentally.
+- **Legacy Tk GUI Removed from Dependencies:** `customtkinter` is omitted from `requirements.txt` and `pyproject.toml`; the Electron + TypeScript UI is the sole supported desktop frontend.
 
 ---
 

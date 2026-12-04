@@ -87,6 +87,7 @@ def _download_streams(
     """Download video (+ best audio) into tmp_dir via yt-dlp."""
     files: dict[str, list[float]] = {}
     last_emit = [0.0]
+    max_overall = [dl_start]
 
     def on_progress(d: dict[str, Any]) -> None:
         cancel.raise_if_cancelled()
@@ -118,17 +119,34 @@ def _download_streams(
         speed_bps = float(speed_raw) if speed_raw else None
         eta_s = ((est - done_sum) / speed_bps) if (speed_bps and est > done_sum) else None
 
-        overall = dl_start + frac * (dl_end - dl_start)
+        info_d = d.get("info_dict") or {}
+        vcodec = str(info_d.get("vcodec") or "")
+        acodec = str(info_d.get("acodec") or "")
+        if vcodec == "none" and acodec and acodec != "none":
+            dl_stage = "audio"
+        elif acodec == "none" and vcodec and vcodec != "none":
+            dl_stage = "video"
+        else:
+            dl_stage = "download"
+
+        overall = max(max_overall[0], dl_start + frac * (dl_end - dl_start))
+        max_overall[0] = overall
         emit.progress("download", overall, "Downloading video & audio...", eta_s=eta_s)
         emit.item("progress", asdict(DownloadProgress(
-            stage="download", fraction=overall, downloaded_bytes=int(done_sum),
+            stage=dl_stage, fraction=overall, downloaded_bytes=int(done_sum),
             total_bytes=int(est) if est > 0 else None, speed_bps=speed_bps, eta_s=eta_s,
         )))
 
     def on_post(d: dict[str, Any]) -> None:
         cancel.raise_if_cancelled()
         if d.get("status") == "started" and d.get("postprocessor") == "Merger":
-            emit.progress("download", dl_end, "Merging video and audio...")
+            overall = max(max_overall[0], dl_end)
+            max_overall[0] = overall
+            emit.progress("download", overall, "Merging video and audio...")
+            emit.item("progress", asdict(DownloadProgress(
+                stage="merging", fraction=overall, downloaded_bytes=0,
+                total_bytes=None, speed_bps=None, eta_s=None,
+            )))
 
     opts: dict[str, Any] = apply_js_runtime({
         "format": info.selector,
@@ -337,6 +355,10 @@ def download_video(
             shutil.move(str(src_path), str(partial_out))
         else:
             emit.progress("convert", 0.75, "Converting to .mov...")
+            emit.item("progress", asdict(DownloadProgress(
+                stage="convert", fraction=0.75, downloaded_bytes=0,
+                total_bytes=None, speed_bps=None, eta_s=None,
+            )))
             last_conv_emit = [0.0]
 
             def on_conv_frac(f: float) -> None:
@@ -346,6 +368,10 @@ def download_video(
                 last_conv_emit[0] = now
                 overall = 0.75 + 0.22 * f
                 emit.progress("convert", overall, "Converting to .mov...")
+                emit.item("progress", asdict(DownloadProgress(
+                    stage="convert", fraction=overall, downloaded_bytes=0,
+                    total_bytes=None, speed_bps=None, eta_s=None,
+                )))
 
             def encode(software_only: bool) -> None:
                 cmd = build_command(
@@ -375,6 +401,10 @@ def download_video(
 
         cancel.raise_if_cancelled()
         emit.progress("verify", 0.97, "Verifying output file...")
+        emit.item("progress", asdict(DownloadProgress(
+            stage="verify", fraction=0.97, downloaded_bytes=0,
+            total_bytes=None, speed_bps=None, eta_s=None,
+        )))
         out_video, warn_notes = verify_output(hw.ffprobe_path, partial_out, plan, src_video)
         notes.extend(warn_notes)
 

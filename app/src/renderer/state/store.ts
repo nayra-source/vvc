@@ -150,8 +150,9 @@ export interface AppStoreState {
   logs: Array<{ level: string; text: string }>;
   cacheBytes: number;
   ollamaStatus: 'untested' | 'ok' | 'offline';
+  ollamaModel: string | null;
   assetProvisioning: {
-    status: 'idle' | 'running' | 'error' | 'ready';
+    status: 'idle' | 'running' | 'completed' | 'error' | 'ready';
     fraction: number;
     message: string;
     error: string | null;
@@ -192,6 +193,7 @@ const initialState: AppStoreState = {
   logs: [],
   cacheBytes: 0,
   ollamaStatus: 'untested',
+  ollamaModel: null,
   assetProvisioning: {
     status: 'idle',
     fraction: 0,
@@ -268,6 +270,24 @@ class Store {
       lastRankedParams: null,
       analysisError: null,
       statusMessage: `Loaded ${video.path.split(/[/\\]/).pop() ?? video.path}`,
+    });
+  }
+
+  public resetSessionState(): void {
+    this.update({
+      workspace: 'source',
+      video: null,
+      videoOrigin: { kind: 'file' },
+      videoThumbPath: null,
+      analysis: null,
+      clips: [],
+      removedClips: [],
+      results: [],
+      lastRankedParams: null,
+      activeTask: null,
+      analysisError: null,
+      statusMessage: 'Ready',
+      cacheBytes: 0,
     });
   }
 

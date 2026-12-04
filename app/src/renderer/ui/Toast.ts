@@ -19,9 +19,14 @@ export class ToastManager {
     const el = document.createElement('div');
     el.className = `vvc-toast vvc-toast--${kind}`;
 
+    const dot = document.createElement('span');
+    dot.className = 'vvc-toast__dot';
+    dot.setAttribute('aria-hidden', 'true');
+
     const text = document.createElement('span');
+    text.className = 'vvc-toast__text';
     text.textContent = message;
-    el.appendChild(text);
+    el.append(dot, text);
 
     if (action) {
       const btn = document.createElement('button');

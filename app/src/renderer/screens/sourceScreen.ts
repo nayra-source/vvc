@@ -2,6 +2,7 @@ import { client, toMediaUrl } from '../api/client';
 import type { CachedVideoEntry, VideoInfo } from '../api/types';
 import { store, type AppStoreState } from '../state/store';
 import { createButton, openConfirmModal, type ToastManager } from '../ui';
+import { clearExportCaches } from './exportScreen';
 import { openDownloadModal } from './sourceDownload';
 
 const recentThumbCache = new Map<string, string>();
@@ -118,8 +119,21 @@ export async function probeAndLoadVideo(
   }
 }
 
+const SETUP_MOTIVATION_MESSAGES: readonly string[] = [
+  'Get ready to turn long videos into scroll-stopping YouTube Shorts, Instagram Reels & Facebook Reels.',
+  'Almost set. Your next viral YouTube Short or Instagram Reel is just moments away.',
+  'Preparing your local AI studio so you can grow faster on YouTube, Instagram & Facebook.',
+  'One-time setup. Soon you will clip, caption & post viral moments across YouTube, Instagram & Facebook.',
+];
+
+let setupMotivationTimer: number | null = null;
+let setupLiveTimer: number | null = null;
+let setupDisplayedFrac = 0;
+
 export function renderSourceScreen(container: HTMLElement, state: AppStoreState, toasts: ToastManager): void {
-  if (state.assetProvisioning.status === 'running' || state.assetProvisioning.status === 'error') {
+  const hasLoadedWork = state.video !== null || state.analysis !== null || state.clips.length > 0;
+  const setupSt = state.assetProvisioning.status;
+  if ((setupSt === 'running' || setupSt === 'completed' || setupSt === 'error') && !hasLoadedWork) {
     const setupScreen = document.createElement('div');
     setupScreen.className = 'screen-setup';
 
@@ -127,25 +141,75 @@ export function renderSourceScreen(container: HTMLElement, state: AppStoreState,
     card.className = 'vvc-card setup-card';
     card.dataset.testid = 'asset-provisioning-banner';
 
-    const isError = state.assetProvisioning.status === 'error';
+    const isError = setupSt === 'error';
+    const isCompleted = setupSt === 'completed';
+
+    if (isCompleted) {
+      card.classList.add('setup-card--completed');
+      const badge = document.createElement('div');
+      badge.className = 'setup-card__done-icon';
+      badge.dataset.testid = 'asset-done-tick';
+      badge.setAttribute('aria-hidden', 'true');
+      badge.innerHTML = `
+        <svg width="48" height="48" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="24" cy="24" r="21.5" stroke="var(--select-blue)" stroke-width="2.5" fill="rgba(78, 168, 222, 0.14)"/>
+          <path d="M14.5 24.5L21 31L33.5 18" stroke="var(--select-blue)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      `;
+      card.appendChild(badge);
+    }
 
     const title = document.createElement('h1');
     title.className = 't-section-title setup-card__title';
     title.textContent = isError
       ? 'Internet connection needed to finish first-time setup'
-      : 'Setting up Viral Video Clipper';
+      : isCompleted
+        ? 'Setup complete'
+        : 'Setting up Viral Video Clipper';
 
     const msg = document.createElement('p');
     msg.className = 'setup-card__msg';
     msg.dataset.testid = 'asset-provisioning-msg';
     msg.textContent = isError
       ? 'Connect to the internet and click Retry to continue.'
-      : (state.assetProvisioning.message || 'Preparing smart speech & caption tools…');
+      : isCompleted
+        ? 'Everything is ready. You can start creating viral clips now.'
+        : (state.assetProvisioning.message || 'Preparing smart speech & caption tools…');
 
     card.append(title, msg);
 
-    if (!isError) {
-      const pct = Math.max(4, Math.round(state.assetProvisioning.fraction * 100));
+    if (isCompleted) {
+      if (setupLiveTimer !== null) {
+        window.clearInterval(setupLiveTimer);
+        setupLiveTimer = null;
+      }
+      if (setupMotivationTimer !== null) {
+        window.clearInterval(setupMotivationTimer);
+        setupMotivationTimer = null;
+      }
+      const actions = document.createElement('div');
+      actions.className = 'setup-card__actions setup-card__actions--center';
+      const closeBtn = createButton({
+        label: 'Close',
+        variant: 'sm',
+        id: 'btn-asset-close',
+        onClick: () => {
+          store.update({
+            assetProvisioning: {
+              status: 'ready',
+              fraction: 1,
+              message: 'All components ready',
+              error: null,
+            },
+          });
+        },
+      });
+      closeBtn.el.dataset.testid = 'asset-close-btn';
+      actions.appendChild(closeBtn.el);
+      card.appendChild(actions);
+    } else if (!isError) {
+      setupDisplayedFrac = Math.max(setupDisplayedFrac, state.assetProvisioning.fraction);
+      const pct = Math.max(0, Math.min(100, Math.round(setupDisplayedFrac * 100)));
       const track = document.createElement('div');
       track.className = 'setup-card__track';
       const fill = document.createElement('div');
@@ -163,7 +227,55 @@ export function renderSourceScreen(container: HTMLElement, state: AppStoreState,
       pctEl.textContent = `${pct}%`;
       meta.append(note, pctEl);
 
-      card.append(track, meta);
+      if (setupLiveTimer !== null) {
+        window.clearInterval(setupLiveTimer);
+        setupLiveTimer = null;
+      }
+      setupLiveTimer = window.setInterval(() => {
+        if (!fill.isConnected || !pctEl.isConnected) {
+          if (setupLiveTimer !== null) {
+            window.clearInterval(setupLiveTimer);
+            setupLiveTimer = null;
+          }
+          return;
+        }
+        const cur = store.getState().assetProvisioning;
+        if (cur.status !== 'running') return;
+        const target = Math.max(setupDisplayedFrac, cur.fraction);
+        if (setupDisplayedFrac < target) {
+          setupDisplayedFrac = Math.min(target, setupDisplayedFrac + Math.max(0.005, (target - setupDisplayedFrac) * 0.35));
+        } else if (setupDisplayedFrac < 0.94) {
+          // Gentle live heartbeat while large chunks download so the bar feels responsive
+          setupDisplayedFrac = Math.min(0.94, setupDisplayedFrac + 0.002);
+        }
+        const livePct = Math.max(0, Math.min(100, Math.round(setupDisplayedFrac * 100)));
+        fill.style.width = `${livePct}%`;
+        pctEl.textContent = `${livePct}%`;
+      }, 250);
+
+      if (setupMotivationTimer !== null) {
+        window.clearInterval(setupMotivationTimer);
+        setupMotivationTimer = null;
+      }
+
+      const motivationEl = document.createElement('p');
+      motivationEl.className = 'setup-card__motivation';
+      motivationEl.setAttribute('aria-live', 'polite');
+      let motIdx = 0;
+      motivationEl.textContent = SETUP_MOTIVATION_MESSAGES[motIdx] ?? '';
+      setupMotivationTimer = window.setInterval(() => {
+        if (!motivationEl.isConnected) {
+          if (setupMotivationTimer !== null) {
+            window.clearInterval(setupMotivationTimer);
+            setupMotivationTimer = null;
+          }
+          return;
+        }
+        motIdx = (motIdx + 1) % SETUP_MOTIVATION_MESSAGES.length;
+        motivationEl.textContent = SETUP_MOTIVATION_MESSAGES[motIdx] ?? '';
+      }, 4500);
+
+      card.append(track, meta, motivationEl);
     } else {
       const actions = document.createElement('div');
       actions.className = 'setup-card__actions';
@@ -172,8 +284,9 @@ export function renderSourceScreen(container: HTMLElement, state: AppStoreState,
         variant: 'sm',
         id: 'btn-asset-retry',
         onClick: () => {
+          setupDisplayedFrac = 0;
           store.update({
-            assetProvisioning: { status: 'running', fraction: 0.05, message: 'Retrying setup…', error: null },
+            assetProvisioning: { status: 'running', fraction: 0, message: 'Retrying setup…', error: null },
           });
           void client.assetsEnsure().catch((err) => {
             const errMsg = err instanceof Error ? err.message : 'Connect to the internet and try again.';
@@ -351,7 +464,7 @@ export function renderSourceScreen(container: HTMLElement, state: AppStoreState,
   const ctaWrap = document.createElement('div');
   ctaWrap.className = 'add-cta-wrap';
   const createBtn = createButton({
-    label: 'Create my clips',
+    label: 'Create Viral Clips',
     variant: 'primary',
     id: 'btn-create-clips',
     disabled: !state.video || state.activeTask !== null,
@@ -498,6 +611,10 @@ export function renderSourceScreen(container: HTMLElement, state: AppStoreState,
           onConfirm: () => {
             void client.cacheClear().then(() => {
               cachedAnalyzedVideos = [];
+              recentThumbCache.clear();
+              recentDurationCache.clear();
+              clearExportCaches();
+              store.resetSessionState();
               renderAnalyzedList([]);
               toasts.show('Video cache cleared', 'info');
             }).catch((err) => {
@@ -569,6 +686,18 @@ export function renderSourceScreen(container: HTMLElement, state: AppStoreState,
           onConfirm: () => {
             void client.cacheDeleteVideo(item.path).then(() => {
               cachedAnalyzedVideos = cachedAnalyzedVideos.filter((v) => v.path !== item.path);
+              recentThumbCache.delete(item.path);
+              const cur = store.getState();
+              if (cur.analysis?.video.path === item.path) {
+                clearExportCaches();
+                store.update({
+                  analysis: null,
+                  clips: [],
+                  removedClips: [],
+                  results: [],
+                  lastRankedParams: null,
+                });
+              }
               renderAnalyzedList(cachedAnalyzedVideos);
               toasts.show('Cached analysis deleted', 'info');
             }).catch((err) => {

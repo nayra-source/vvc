@@ -93,21 +93,29 @@ def mode_ext(mode: str) -> str:
     return ".mkv" if normalize_mode(mode) == MODE_ORIGINAL_MKV else ".mov"
 
 
+BEST_AUDIO_ORIG = (
+    "(bestaudio[format_note*=original]/"
+    "bestaudio[format_note*=Original]/"
+    "bestaudio[format_note!*=dubbed]/"
+    "bestaudio)"
+)
+
+
 def build_selector(cap: int | None) -> str:
-    """Separate best video + best audio up to the cap; pre-muxed streams are fallback."""
+    """Separate best video + original audio up to the cap; pre-muxed streams are fallback."""
     if not cap:
-        return "bestvideo+bestaudio/best"
-    return f"bestvideo[height<={cap}]+bestaudio/best[height<={cap}]/bestvideo+bestaudio/best"
+        return f"bestvideo+{BEST_AUDIO_ORIG}/best"
+    return f"bestvideo[height<={cap}]+{BEST_AUDIO_ORIG}/best[height<={cap}]/bestvideo+{BEST_AUDIO_ORIG}/best"
 
 
 FORMAT_SELECTOR = build_selector(None)
 
 
 def build_copy_selector(cap: int | None) -> str:
-    """Strict Stream Copy: best H.264 / HEVC stream (what a .mov can hold) up to the cap."""
+    """Strict Stream Copy: best H.264 / HEVC stream (what a .mov can hold) + original audio up to the cap."""
     v = "[vcodec~='^(avc|hev|hvc)']"
     h = f"[height<={cap}]" if cap else ""
-    return f"bestvideo{v}{h}+bestaudio/best{v}{h}"
+    return f"bestvideo{v}{h}+{BEST_AUDIO_ORIG}/best{v}{h}"
 
 
 def video_family(codec: str) -> str:
