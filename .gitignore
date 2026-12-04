@@ -52,6 +52,7 @@ fallback_out/
 # (Keep model files local; do not commit large binaries to git history)
 # =============================================================================
 *.onnx
+!assets/face_detection_yunet_2023mar.onnx
 *.onnx.part
 *.model
 *.model.part
