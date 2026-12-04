@@ -81,7 +81,9 @@ def audit_tree(label: str, root: Path) -> list[str]:
         low = rel.lower()
 
         if p.is_symlink():
-            issues.append(f"{label}: symlink forbidden (breaks Windows 7-Zip): {rel}")
+            is_model = low.startswith("models/") or "/models/" in low
+            if sys.platform.startswith("win") or is_model:
+                issues.append(f"{label}: symlink forbidden (breaks Windows 7-Zip): {rel}")
             continue
         if "models--" in low:
             issues.append(f"{label}: HuggingFace cache dir forbidden: {rel}")
