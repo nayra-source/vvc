@@ -155,7 +155,15 @@ def render_reframed(
                 dec.stdout.close()
             except Exception:
                 pass
-        dec.wait()
+        try:
+            dec.wait(timeout=5.0)
+        except subprocess.TimeoutExpired:
+            dec.terminate()
+            try:
+                dec.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                dec.kill()
+                dec.wait()
         enc_rc = enc.wait()
         err_thread.join(timeout=2.0)
         if enc.stderr:

@@ -21,7 +21,11 @@ test('Full E2E flow: Add video -> Creating -> Export (Inline preview, Trim, Capt
   const electronApp = await electron.launch({
     args: [path.join(appDir, 'dist', 'main', 'main.js')],
     cwd: appDir,
-    env: makeCleanEnv({ VVC_FAKE_TRANSCRIBER: '1', VVC_SKIP_ASSET_SETUP: '1' }),
+    env: makeCleanEnv({
+      VVC_FAKE_TRANSCRIBER: '1',
+      VVC_SKIP_ASSET_SETUP: '1',
+      VVC_X264_PRESET: 'ultrafast',
+    }),
   });
 
   try {
