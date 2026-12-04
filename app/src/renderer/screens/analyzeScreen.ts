@@ -667,11 +667,11 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
 
     const title = document.createElement('h1');
     title.className = 't-section-title creating-caption-config__title';
-    title.textContent = 'Style your captions';
+    title.textContent = 'Style your clip';
 
     const subtitle = document.createElement('p');
     subtitle.className = 'creating-caption-config__subtitle';
-    subtitle.textContent = 'Preview how captions will appear on your clips before analyzing.';
+    subtitle.textContent = 'Customize captions, language, and clip duration before analyzing.';
 
     const ollamaBanner = createOllamaStatusBanner(state);
 
