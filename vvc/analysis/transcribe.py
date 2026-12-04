@@ -197,7 +197,9 @@ class FasterWhisperTranscriber:
         try:
             from faster_whisper import WhisperModel
 
-            bundled_path = resolve_bundled_whisper_model(self.model_name)
+            bundled_path = resolve_bundled_whisper_model(self.model_name) or resolve_bundled_whisper_model(
+                self.model_name, models_root=self.models_dir
+            )
             if bundled_path is not None:
                 self.log(f"Loading bundled offline Whisper model from '{bundled_path}'...")
                 model = WhisperModel(

@@ -77,10 +77,16 @@ def audit_tree(label: str, root: Path) -> list[str]:
     forbidden_paths = [host_root, f"/Users/{host_user}/Documents", f"/Users/{host_user}/.venv"]
 
     for p in root.rglob("*"):
-        if not p.is_file():
-            continue
         rel = p.relative_to(root).as_posix()
         low = rel.lower()
+
+        if p.is_symlink():
+            issues.append(f"{label}: symlink forbidden (breaks Windows 7-Zip): {rel}")
+            continue
+        if "models--" in low:
+            issues.append(f"{label}: HuggingFace cache dir forbidden: {rel}")
+        if not p.is_file():
+            continue
 
         if any(part in ("__pycache__", "test_results", ".git") for part in p.parts):
             issues.append(f"{label}: forbidden dir: {rel}")
@@ -155,11 +161,13 @@ def main() -> int:
             f"bin/{PLATFORM_BIN_DIR}/ffprobe{exe_ext}",
             f"bin/{PLATFORM_BIN_DIR}/deno{exe_ext}",
             "assets/face_detection_yunet_2023mar.onnx",
+            "models/base/model.bin",
             "THIRD_PARTY_NOTICES.txt",
             "LICENSE.txt",
         ):
-            if not (res / req_rel).is_file():
-                all_issues.append(f"Missing required resource: {res.name}/{req_rel}")
+            req_path = res / req_rel
+            if not req_path.is_file() or req_path.is_symlink():
+                all_issues.append(f"Missing or symlinked required resource: {res.name}/{req_rel}")
 
         all_issues += audit_tree("app-resources", res)
         asar_issues, asar_files = audit_asar(app_dir)

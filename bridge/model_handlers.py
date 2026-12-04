@@ -54,6 +54,9 @@ def _copy_bundled_model_if_present(model_name: str, models_dir: Path) -> bool:
 def is_model_cached(model_name: str, models_dir: Path) -> str | None:
     """Return local snapshot path if model is cached in models_dir (or copied from bundle), else None."""
     _copy_bundled_model_if_present(model_name, models_dir)
+    flat_dir = models_dir / model_name
+    if (flat_dir / "model.bin").is_file():
+        return str(flat_dir)
     try:
         from faster_whisper.utils import download_model
 
