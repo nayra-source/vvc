@@ -116,11 +116,22 @@ def get_package_version(pkg_name: str) -> str:
 
 
 def log_environment(logger: logging.Logger) -> None:
-    """Log OS, architecture, Python version, and dependency package versions."""
+    """Log OS, architecture, Python version, frozen state, and dependency package versions."""
     logger.info("=== System Environment ===")
     logger.info(f"OS: {platform.system()} ({platform.release()})")
     logger.info(f"Architecture: {platform.machine()}")
-    logger.info(f"Python: {platform.python_version()} ({sys.executable})")
+    logger.info(
+        f"Python: {platform.python_version()} "
+        f"(sys.executable={sys.executable}, sys.frozen={bool(getattr(sys, 'frozen', False))})"
+    )
+
+    try:
+        import numpy as _np
+
+        numpy_ver = getattr(_np, "__version__", get_package_version("numpy"))
+    except Exception:
+        numpy_ver = get_package_version("numpy")
+    logger.info(f"numpy (runtime): {numpy_ver}")
 
     packages = [
         "numpy",

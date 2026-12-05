@@ -101,8 +101,13 @@ export function registerIpcHandlers(
   ipcMain.handle('vvc:bridge-status', () => bridge.getStatus());
   ipcMain.handle('vvc:debug-main-errors', () => ({ count: getUncaughtExceptionCount() }));
 
-  ipcMain.handle('vvc:python-config-get', () => ({ pythonPath: bridge.getUserPythonPath() }));
+  ipcMain.handle('vvc:python-config-get', () => ({
+    pythonPath: app.isPackaged ? '' : bridge.getUserPythonPath(),
+  }));
   ipcMain.handle('vvc:python-config-set', (_event, pythonPath: unknown) => {
+    if (app.isPackaged) {
+      return false;
+    }
     bridge.setUserConfig({ pythonPath: typeof pythonPath === 'string' ? pythonPath : '' });
     return true;
   });

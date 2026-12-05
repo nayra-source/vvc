@@ -189,7 +189,50 @@ export class BridgeProcess {
     return app.isPackaged ? process.resourcesPath : path.resolve(__dirname, '..', '..', '..');
   }
 
+  private allowE2eBridgeOverride(): boolean {
+    return !app.isPackaged || process.env.VVC_E2E_ALLOW_BRIDGE_OVERRIDE === '1';
+  }
+
+  private packagedBridgePath(): string {
+    return path.join(
+      this.resourceRoot(),
+      'vvc-bridge',
+      process.platform === 'win32' ? 'vvc-bridge.exe' : 'vvc-bridge',
+    );
+  }
+
+  private logFilePath(): string {
+    return path.join(app.getPath('logs'), 'bridge-sidecar.log');
+  }
+
+  private packagedReinstallHint(): string {
+    const logPath = this.logFilePath();
+    if (process.platform === 'darwin') {
+      return `Reinstall Viral Video Clipper from the DMG. Check logs at ${logPath}.`;
+    }
+    if (process.platform === 'win32') {
+      return `Reinstall Viral Video Clipper using the Windows installer. Check logs at ${logPath}.`;
+    }
+    return `Reinstall Viral Video Clipper from the AppImage or your package manager. Check logs at ${logPath}.`;
+  }
+
+  private isExecutableFile(filePath: string): boolean {
+    if (!fs.existsSync(filePath)) return false;
+    try {
+      fs.accessSync(
+        filePath,
+        process.platform === 'win32' ? fs.constants.R_OK : fs.constants.X_OK,
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private resolvePython(): { cmd: string; prefixArgs: string[] } {
+    if (app.isPackaged && !this.allowE2eBridgeOverride()) {
+      throw new Error('resolvePython() must not be called in packaged mode.');
+    }
     const envPython = process.env.VVC_PYTHON?.trim();
     if (envPython) {
       if (fs.existsSync(envPython)) {
@@ -227,10 +270,73 @@ export class BridgeProcess {
     error: string | null;
     hint: string | null;
   } {
+    const resRoot = this.resourceRoot();
+    if (app.isPackaged && !this.allowE2eBridgeOverride()) {
+      const packagedExe = this.packagedBridgePath();
+      const exists = fs.existsSync(packagedExe);
+      const executable = this.isExecutableFile(packagedExe);
+      if (!exists || !executable) {
+        return {
+          ok: false,
+          pythonPath: packagedExe,
+          pythonVersion: '',
+          vvcVersion: '',
+          error: !exists
+            ? `Bundled backend executable not found at ${packagedExe}.`
+            : `Bundled backend executable is not executable: ${packagedExe}.`,
+          hint: this.packagedReinstallHint(),
+        };
+      }
+      const res = spawnSync(packagedExe, ['--self-test'], {
+        cwd: resRoot,
+        env: {
+          ...process.env,
+          PYTHONUNBUFFERED: '1',
+          PYTHONIOENCODING: 'utf-8',
+          PYTHONUTF8: '1',
+          VVC_RESOURCES: resRoot,
+          PATH: process.env.PATH ?? '/usr/bin:/bin',
+        },
+        encoding: 'utf-8',
+        timeout: 15_000,
+      });
+      const combined = `${res.stdout || ''}\n${res.stderr || ''}`.trim();
+      const pyMatch = /Python(?:\s*>=?\s*3\.10\s*:\s*|\s*:\s*)(\d+\.\d+\.\d+)/.exec(combined);
+      const pyVer = pyMatch?.[1] ?? '';
+      if (res.error) {
+        return {
+          ok: false,
+          pythonPath: packagedExe,
+          pythonVersion: pyVer,
+          vvcVersion: '',
+          error: `Could not run bundled backend (${packagedExe}): ${res.error.message}`,
+          hint: this.packagedReinstallHint(),
+        };
+      }
+      if (res.status === 0) {
+        return {
+          ok: true,
+          pythonPath: packagedExe,
+          pythonVersion: pyVer,
+          vvcVersion: app.getVersion(),
+          error: null,
+          hint: null,
+        };
+      }
+      const errTail = combined.split(/\r?\n/).slice(-5).join(' | ');
+      return {
+        ok: false,
+        pythonPath: packagedExe,
+        pythonVersion: pyVer,
+        vvcVersion: '',
+        error: errTail || `Bundled backend self-test failed (exit code ${res.status ?? 'unknown'}).`,
+        hint: this.packagedReinstallHint(),
+      };
+    }
+
     const chosen = candidatePath?.trim()
       ? { cmd: candidatePath.trim(), prefixArgs: [] as string[] }
       : this.resolvePython();
-    const resRoot = this.resourceRoot();
     const res = spawnSync(
       chosen.cmd,
       [
@@ -338,12 +444,12 @@ export class BridgeProcess {
     this.proc = null;
 
     const root = this.resourceRoot();
-    const overrideBridgeCmd = process.env.VVC_BRIDGE_CMD?.trim();
-    const packagedBridgeExe = path.join(
-      root,
-      'vvc-bridge',
-      process.platform === 'win32' ? 'vvc-bridge.exe' : 'vvc-bridge',
-    );
+    const rawOverrideBridgeCmd = process.env.VVC_BRIDGE_CMD?.trim();
+    const overrideBridgeCmd = this.allowE2eBridgeOverride() ? rawOverrideBridgeCmd : '';
+    if (app.isPackaged && rawOverrideBridgeCmd && !overrideBridgeCmd) {
+      this.logBridgeEvent(`gen=${gen} ignoring VVC_BRIDGE_CMD in packaged mode`);
+    }
+    const packagedBridgeExe = this.packagedBridgePath();
     const serverScript = path.join(root, 'bridge', 'server.py');
 
     let spawnCmd: string;
@@ -355,16 +461,18 @@ export class BridgeProcess {
       spawnArgs = this.forwardedCliFlags();
       usePackagedSidecar = true;
     } else if (app.isPackaged) {
-      if (!fs.existsSync(packagedBridgeExe)) {
+      const exists = fs.existsSync(packagedBridgeExe);
+      const executable = this.isExecutableFile(packagedBridgeExe);
+      if (!exists || !executable) {
+        const errMsg = !exists
+          ? `Bundled backend executable not found at ${packagedBridgeExe}.`
+          : `Bundled backend executable is not executable: ${packagedBridgeExe}.`;
+        this.logBridgeEvent(`gen=${gen} packaged=true binary=${packagedBridgeExe} exists=${exists} executable=${executable}`);
         this.setStatus({
           state: 'failed',
           pid: null,
-          error: `Bundled backend executable not found at ${packagedBridgeExe}.`,
-          hint: process.platform === 'darwin'
-            ? 'Reinstall Viral Video Clipper from the DMG.'
-            : process.platform === 'win32'
-              ? 'Reinstall Viral Video Clipper using the Windows installer.'
-              : 'Reinstall Viral Video Clipper from the AppImage or your package manager.',
+          error: errMsg,
+          hint: this.packagedReinstallHint(),
         });
         return;
       }
@@ -399,8 +507,14 @@ export class BridgeProcess {
       spawnArgs = [...prefixArgs, '-u', serverScript, ...this.forwardedCliFlags()];
     }
 
-    console.error(`[vvc-bridge] gen=${gen} spawning: ${spawnCmd} ${spawnArgs.join(' ')}`);
-    this.logBridgeEvent(`gen=${gen} spawning: ${spawnCmd} ${spawnArgs.join(' ')}`);
+    const cmdExists = fs.existsSync(spawnCmd);
+    const cmdExecutable = this.isExecutableFile(spawnCmd);
+    console.error(
+      `[vvc-bridge] gen=${gen} packaged=${app.isPackaged} binary=${spawnCmd} exists=${cmdExists} executable=${cmdExecutable} args=${JSON.stringify(spawnArgs)}`,
+    );
+    this.logBridgeEvent(
+      `gen=${gen} packaged=${app.isPackaged} binary=${spawnCmd} exists=${cmdExists} executable=${cmdExecutable} args=${JSON.stringify(spawnArgs)}`,
+    );
 
     const bundledDeno = this.resolveBundledDeno();
     const bundledFfmpeg = this.resolveBundledTool('ffmpeg');
@@ -417,6 +531,11 @@ export class BridgeProcess {
       ...(bundledFfprobe && !process.env.VVC_FFPROBE ? { VVC_FFPROBE: bundledFfprobe } : {}),
       ...(bundledDeno && !process.env.VVC_DENO ? { VVC_DENO: bundledDeno } : {}),
     };
+    if (usePackagedSidecar) {
+      delete env.PYTHONPATH;
+      delete env.PYTHONHOME;
+      delete env.VVC_PYTHON;
+    }
 
     this.stderrTail = [];
     this.buffer = '';
@@ -465,7 +584,13 @@ export class BridgeProcess {
         if (gen !== this.generation) return;
         console.error(`[vvc-bridge] gen=${gen} spawn error: ${err.message}`);
         this.logBridgeEvent(`gen=${gen} spawn error: ${err.message}`);
-        this.handleDeadGeneration(gen, `Failed to start Python (${spawnCmd}): ${err.message}`, 'Check Python path in Settings & System Setup.');
+        const errText = app.isPackaged
+          ? `Failed to start bundled backend (${spawnCmd}): ${err.message}`
+          : `Failed to start Python (${spawnCmd}): ${err.message}`;
+        const errHint = app.isPackaged
+          ? this.packagedReinstallHint()
+          : 'Check Python path in Settings & System Setup.';
+        this.handleDeadGeneration(gen, errText, errHint);
       });
 
       child.on('exit', (code, signal) => {
@@ -521,7 +646,7 @@ export class BridgeProcess {
         state: 'failed',
         pid: null,
         error: `${message} Stopped retrying after repeated failures.`,
-        hint: hint ?? 'Open Settings & System Setup to verify Python and FFmpeg.',
+        hint: hint ?? (app.isPackaged ? this.packagedReinstallHint() : 'Open Settings & System Setup to verify Python and FFmpeg.'),
         reconnectAttempt: this.reconnectAttempt,
       });
       return;

@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from bridge.frozen import configure_bundled_ffmpeg, configure_frozen_env
+from bridge.frozen import configure_bundled_ffmpeg, configure_frozen_env, is_frozen
 
 os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
 
@@ -54,10 +54,21 @@ def _emit_fatal_and_exit(message: str, hint: str) -> None:
     raise SystemExit(1)
 
 
+def _startup_error_hint(*, version_too_old: bool = False) -> str:
+    if is_frozen():
+        return (
+            "Please reinstall Viral Video Clipper and check the log file in your "
+            "ViralVideoClipper Logs folder."
+        )
+    if version_too_old:
+        return "Select your project .venv Python 3.10–3.12 in Settings & System Setup."
+    return "Ensure PYTHONPATH includes the app resources and requirements.txt is installed in .venv."
+
+
 if sys.version_info < (3, 10):
     _emit_fatal_and_exit(
         f"Python {sys.version_info.major}.{sys.version_info.minor} found; Python 3.10+ required.",
-        "Select your project .venv Python 3.10–3.12 in Settings & System Setup.",
+        _startup_error_hint(version_too_old=True),
     )
 
 try:
@@ -81,7 +92,7 @@ try:
 except Exception as exc:
     _emit_fatal_and_exit(
         f"Failed to import backend: {exc}",
-        "Ensure PYTHONPATH includes the app resources and requirements.txt is installed in .venv.",
+        _startup_error_hint(),
     )
 
 
