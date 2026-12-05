@@ -2,7 +2,6 @@ import { client, toMediaUrl } from '../api/client';
 import type { CaptionEventItem, CaptionStyle, ScoredClip } from '../api/types';
 import { store, type AppStoreState } from '../state/store';
 import { createBadge, createButton, createCheckbox, openConfirmModal, openConflictModal, type ToastManager } from '../ui';
-import { openCaptionModal } from '../ui/CaptionModal';
 import { openTrimModal } from '../ui/TrimModal';
 import { plural } from '../utils/format';
 
@@ -162,19 +161,122 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
   const captionControls = document.createElement('div');
   captionControls.className = 'export-caption-controls';
 
-  const customizeCaptionsBtn = createButton({
-    label: 'Customize captions',
-    variant: 'ghost',
-    id: 'btn-export-customize-captions',
-    disabled: isExporting,
-    onClick: () => {
-      openCaptionModal(toasts);
-    },
-  });
-  customizeCaptionsBtn.el.classList.add('export-select-btn');
-  customizeCaptionsBtn.el.dataset.testid = 'customize-captions-btn';
+  const curCapStyle = state.settings?.export.caption_style;
+  let capPos = curCapStyle?.position || 'bottom';
+  let capPrimary = curCapStyle?.primary_color || '#FFFFFF';
+  let capHighlight = curCapStyle?.highlight_color || '#FFD400';
+  let persistCapTimer: number | null = null;
 
-  captionControls.append(customizeCaptionsBtn.el);
+  const applyInlineCaptionStyle = (persistNow: boolean): void => {
+    const s = store.getState().settings;
+    if (!s) return;
+    const next = structuredClone(s);
+    const nextStyle: CaptionStyle = {
+      ...next.export.caption_style,
+      position: capPos,
+      primary_color: capPrimary,
+      highlight_color: capHighlight,
+    };
+    next.export.caption_style = nextStyle;
+    store.setSettings(next);
+
+    if (persistCapTimer !== null) {
+      window.clearTimeout(persistCapTimer);
+      persistCapTimer = null;
+    }
+    const saveToBridge = (): void => {
+      const latest = store.getState().settings;
+      if (!latest) return;
+      void client.setSettings(latest).catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        toasts.show(`Could not save caption style: ${msg}`, 'danger');
+      });
+    };
+    if (persistNow) {
+      saveToBridge();
+    } else {
+      persistCapTimer = window.setTimeout(() => {
+        persistCapTimer = null;
+        saveToBridge();
+      }, 300);
+    }
+  };
+
+  const posField = document.createElement('div');
+  posField.className = 'export-caption-field';
+  const posLabel = document.createElement('label');
+  posLabel.className = 'export-caption-field__label';
+  posLabel.htmlFor = 'export-caption-position';
+  posLabel.textContent = 'Position';
+  const posSelect = document.createElement('select');
+  posSelect.id = 'export-caption-position';
+  posSelect.className = 'vvc-select export-caption-select';
+  posSelect.dataset.testid = 'export-caption-position';
+  posSelect.disabled = isExporting;
+  [
+    { value: 'bottom', label: 'Bottom' },
+    { value: 'middle', label: 'Middle' },
+    { value: 'top', label: 'Top' },
+  ].forEach((opt) => {
+    const o = document.createElement('option');
+    o.value = opt.value;
+    o.textContent = opt.label;
+    o.selected = opt.value === capPos;
+    posSelect.appendChild(o);
+  });
+  posSelect.addEventListener('change', () => {
+    capPos = posSelect.value;
+    applyInlineCaptionStyle(true);
+  });
+  posField.append(posLabel, posSelect);
+
+  const primaryField = document.createElement('div');
+  primaryField.className = 'export-caption-field';
+  const primaryLabel = document.createElement('label');
+  primaryLabel.className = 'export-caption-field__label';
+  primaryLabel.htmlFor = 'export-caption-primary-color';
+  primaryLabel.textContent = 'Text';
+  const primaryInput = document.createElement('input');
+  primaryInput.id = 'export-caption-primary-color';
+  primaryInput.type = 'color';
+  primaryInput.value = capPrimary;
+  primaryInput.className = 'vvc-input export-caption-color';
+  primaryInput.dataset.testid = 'export-caption-primary-color';
+  primaryInput.disabled = isExporting;
+  primaryInput.addEventListener('input', () => {
+    capPrimary = primaryInput.value;
+    applyInlineCaptionStyle(false);
+  });
+  primaryInput.addEventListener('change', () => {
+    capPrimary = primaryInput.value;
+    applyInlineCaptionStyle(true);
+  });
+  primaryField.append(primaryLabel, primaryInput);
+
+  const highlightField = document.createElement('div');
+  highlightField.className = 'export-caption-field';
+  const highlightLabel = document.createElement('label');
+  highlightLabel.className = 'export-caption-field__label';
+  highlightLabel.htmlFor = 'export-caption-highlight-color';
+  highlightLabel.textContent = 'Highlight';
+  const highlightInput = document.createElement('input');
+  highlightInput.id = 'export-caption-highlight-color';
+  highlightInput.type = 'color';
+  highlightInput.value = capHighlight;
+  highlightInput.className = 'vvc-input export-caption-color';
+  highlightInput.dataset.testid = 'export-caption-highlight-color';
+  highlightInput.disabled = isExporting;
+  highlightInput.addEventListener('input', () => {
+    capHighlight = highlightInput.value;
+    applyInlineCaptionStyle(false);
+  });
+  highlightInput.addEventListener('change', () => {
+    capHighlight = highlightInput.value;
+    applyInlineCaptionStyle(true);
+  });
+  highlightField.append(highlightLabel, highlightInput);
+
+  captionControls.append(posField, primaryField, highlightField);
   subtitleRow.append(subtitle, captionControls);
 
   const selectedCount = clips.filter((c) => c.approved).length;

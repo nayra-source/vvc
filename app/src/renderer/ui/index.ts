@@ -1,7 +1,6 @@
 export * from './AppHeader';
 export * from './Badge';
 export * from './Button';
-export * from './CaptionModal';
 export * from './Card';
 export * from './Checkbox';
 export * from './ConfirmModal';

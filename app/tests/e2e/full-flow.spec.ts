@@ -113,11 +113,32 @@ test('Full E2E flow: Add video -> Creating -> Export (Inline preview, Trim, Capt
     await page.locator('.vvc-modal__close').click();
     await expect(page.locator('.vvc-modal')).toBeHidden();
 
-    // 7. Test Customize captions modal
-    await page.locator('[data-testid="customize-captions-btn"]').click();
-    await expect(page.locator('.caption-preview-box')).toBeVisible();
-    await page.getByRole('button', { name: 'Save' }).click();
-    await expect(page.locator('.vvc-modal')).toBeHidden();
+    // 7. Test inline Export caption controls (Position + Text color + Highlight color) without interrupting playback
+    await expect(page.locator('[data-testid="customize-captions-btn"]')).toHaveCount(0);
+    await firstPlayBtn.click();
+    const livePreviewVideo = previewModal.locator('video.clip-card__video');
+    await expect(livePreviewVideo).toBeVisible({ timeout: 25_000 });
+    await livePreviewVideo.evaluate(async (v: HTMLVideoElement) => {
+      if (v.paused) {
+        await v.play().catch(() => undefined);
+      }
+    });
+    await page.waitForTimeout(300);
+    const tBefore = await livePreviewVideo.evaluate((v: HTMLVideoElement) => v.currentTime);
+
+    await page.locator('[data-testid="export-caption-position"]').selectOption('top');
+    await page.locator('[data-testid="export-caption-primary-color"]').fill('#00ffaa');
+    await page.locator('[data-testid="export-caption-highlight-color"]').fill('#ff0055');
+    await page.waitForTimeout(450);
+
+    const playbackAfter = await livePreviewVideo.evaluate((v: HTMLVideoElement) => ({
+      paused: v.paused,
+      currentTime: v.currentTime,
+    }));
+    expect(playbackAfter.paused).toBe(false);
+    expect(playbackAfter.currentTime).toBeGreaterThanOrEqual(tBefore);
+    await previewModal.locator('.clip-card__close-btn').click();
+    await expect(previewModal).toBeHidden();
 
     // 8. Test Delete + Undo
     await clipCards.first().locator('.clip-card__delete').click();
