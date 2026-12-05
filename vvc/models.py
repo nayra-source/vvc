@@ -135,7 +135,6 @@ class AnalysisResult:
     language_hint: str | None
     pipeline_version: int
     created_at: float
-    translations: dict[str, Transcript] = field(default_factory=dict)
 
 
 @dataclass

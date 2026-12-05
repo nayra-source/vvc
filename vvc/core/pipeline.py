@@ -300,7 +300,6 @@ class AnalysisPipeline:
             _update_combined_progress("audio_features", 0.90, "Audio analysis complete", audio_telem)
 
         # 6. Post-ASR script guard, unified post-processing (e.g. Hinglish), and explicit single-language translation
-        translations: dict[str, Transcript] = {}
         if not transcript.is_empty:
             self.cancel.raise_if_cancelled()
             target_spec = resolve_caption_language(self.settings)
@@ -337,17 +336,6 @@ class AnalysisPipeline:
                 )
                 if translated_tr is not None and not translated_tr.is_empty:
                     transcript = translated_tr
-                    if self.cache is not None:
-                        try:
-                            self.cache.save_translation(
-                                resolved_video,
-                                self.settings.whisper_model,
-                                target_asr,
-                                engine_used,
-                                translated_tr,
-                            )
-                        except Exception:
-                            pass
                 self.emit.item(
                     "translation_status",
                     {
@@ -378,8 +366,6 @@ class AnalysisPipeline:
                 retranscribe_fn=_retranscribe_forced if self._transcriber is not None else None,
                 emit=self.emit,
             )
-            active_key = target_spec.code if target_spec is not None else (transcript.language or "auto")
-            translations = {active_key: transcript}
 
         # 7. Assemble AnalysisResult and save to cache
         result = AnalysisResult(
@@ -391,7 +377,6 @@ class AnalysisPipeline:
             language_hint=self.settings.language,
             pipeline_version=PIPELINE_VERSION,
             created_at=time.time(),
-            translations=translations,
         )
 
         if self.cache is not None:

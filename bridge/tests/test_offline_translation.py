@@ -156,21 +156,6 @@ class TestOfflineTranslationChain(unittest.TestCase):
             if i > 0:
                 self.assertGreaterEqual(w.start, seg.words[i - 1].start)
 
-    def test_separate_translation_cache_keyed_by_lang_and_engine(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            vid = root / "clip.mp4"
-            vid.write_bytes(b"video")
-            cache = AnalysisCache(root / "cache")
-            tr_hi = self._make_transcript("hi", count=1)
-            cache.save_translation(vid, "base", "hi", "nllb", tr_hi)
-
-            loaded = cache.load_translation(vid, "base", "hi", "nllb")
-            self.assertIsNotNone(loaded)
-            assert loaded is not None
-            self.assertEqual(loaded.segments[0].text, "Hello world 0")
-            self.assertIsNone(cache.load_translation(vid, "base", "hi", "ollama"))
-
     def test_nllb_status_checksum_and_download_cancel(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

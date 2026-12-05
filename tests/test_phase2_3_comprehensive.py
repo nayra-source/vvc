@@ -290,43 +290,6 @@ class TestRequirementsResolverAndSetupBox(unittest.TestCase):
                 while t3.running:
                     _t.sleep(0.02)
 
-    def test_conflict_d_switch_language_in_same_session(self) -> None:
-        from unittest.mock import patch
-        from bridge.task_handlers import handle_captions_retranscribe
-        from vvc.config import PIPELINE_VERSION
-        from vvc.models import AnalysisResult, VideoInfo
-
-        with tempfile.TemporaryDirectory() as td:
-            ctx = BridgeContext(notify_fn=lambda _m, _p: None, config_dir=td)
-            ctx.hw = _dummy_hw()
-            vid = VideoInfo(
-                path=Path(td) / "v.mp4", duration=5.0, fps=30.0, width=640, height=360,
-                has_audio=True, video_codec="h264", audio_codec="aac", size_bytes=100,
-            )
-            ctx.video = vid
-            ctx.analysis = AnalysisResult(
-                video=vid,
-                transcript=Transcript(language="en", segments=[Segment("Hello", 0.0, 1.0, [Word("Hello", 0.0, 1.0)])]),
-                audio=None,
-                visual=None,
-                whisper_model="base",
-                language_hint="en",
-                pipeline_version=PIPELINE_VERSION,
-                created_at=0.0,
-                translations={},
-            )
-            ctx.clips = []
-            import os
-            with patch.dict(os.environ, {"VVC_FAKE_TRANSCRIBER": "1"}):
-                r1 = handle_captions_retranscribe(ctx, {"language": "hi-latn"})
-                self.assertEqual(r1["language"], "hi-latn")
-                r2 = handle_captions_retranscribe(ctx, {"language": "ru"})
-                self.assertEqual(r2["language"], "ru")
-                r3 = handle_captions_retranscribe(ctx, {"language": "hi-deva"})
-                self.assertEqual(r3["language"], "hi-deva")
-                self.assertEqual(ctx.settings.analysis.language, "hi-deva")
-                self.assertEqual(list((ctx.analysis.translations or {}).keys()), ["hi-deva"])
-
     def test_pipeline_stores_only_single_active_language_track(self) -> None:
         from contextlib import nullcontext
         from unittest.mock import patch
@@ -369,7 +332,7 @@ class TestRequirementsResolverAndSetupBox(unittest.TestCase):
                     transcriber=fake_tr,
                 )
                 res = pipe.analyze(vid, force=True)
-            self.assertEqual(list(res.translations.keys()), ["hi-latn"])
+            self.assertFalse(hasattr(res, "translations"))
             self.assertEqual(res.transcript.language, "hi-latn")
 
 

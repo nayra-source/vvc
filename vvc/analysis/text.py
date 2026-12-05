@@ -364,27 +364,6 @@ def translate_single_language(
     return outcome.translations.get(norm_target), outcome.engine_used, outcome.unavailable_reason
 
 
-def build_multilang_translations(
-    transcript: Transcript,
-    target_languages: tuple[str, ...],
-    llm: OllamaClient | None,
-    nllb: NllbTranslator | None = None,
-    cancel: Any | None = None,
-    on_progress: Any | None = None,
-    log: Any | None = None,
-) -> dict[str, Transcript]:
-    """Return pre-generated timed Transcript dict for target_languages."""
-    return build_translations_with_status(
-        transcript=transcript,
-        target_languages=target_languages,
-        llm=llm,
-        nllb=nllb,
-        cancel=cancel,
-        on_progress=on_progress,
-        log=log,
-    ).translations
-
-
 class TextScorer:
     """Fast, precomputed heuristic text scorer with VADER sentiment and binary-search word indexing."""
 
