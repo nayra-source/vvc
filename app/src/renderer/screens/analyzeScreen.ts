@@ -94,58 +94,6 @@ function renderChecklistItems(pill: HTMLElement, statuses: [StepStatus, StepStat
   });
 }
 
-export function updateAnalyzeOllamaBanner(container: HTMLElement, state: AppStoreState): void {
-  const banner = container.querySelector<HTMLElement>('[data-testid="ollama-status-banner"]');
-  if (!banner) return;
-  applyOllamaBannerContent(banner, state);
-}
-
-function applyOllamaBannerContent(banner: HTMLElement, state: AppStoreState): void {
-  banner.classList.remove(
-    'creating-ollama-banner--ok',
-    'creating-ollama-banner--offline',
-    'creating-ollama-banner--checking',
-  );
-  const dot = document.createElement('span');
-  dot.className = 'creating-ollama-banner__dot';
-  dot.setAttribute('aria-hidden', 'true');
-
-  const body = document.createElement('div');
-  body.className = 'creating-ollama-banner__body';
-
-  const label = document.createElement('span');
-  label.className = 'creating-ollama-banner__label';
-
-  if (state.ollamaStatus === 'ok') {
-    banner.classList.add('creating-ollama-banner--ok');
-    label.textContent = state.ollamaModel ? `Ollama is connected (${state.ollamaModel})` : 'Ollama is connected';
-    body.appendChild(label);
-  } else if (state.ollamaStatus === 'offline') {
-    banner.classList.add('creating-ollama-banner--offline');
-    label.textContent = 'Ollama is not connected';
-    const note = document.createElement('span');
-    note.className = 'creating-ollama-banner__note';
-    note.textContent = 'Using standard mode · Start Ollama for local AI enhancement';
-    body.append(label, note);
-  } else {
-    banner.classList.add('creating-ollama-banner--checking');
-    label.textContent = 'Checking Ollama…';
-    body.appendChild(label);
-  }
-
-  banner.replaceChildren(dot, body);
-}
-
-function createOllamaStatusBanner(state: AppStoreState): HTMLElement {
-  const banner = document.createElement('div');
-  banner.className = 'creating-ollama-banner';
-  banner.dataset.testid = 'ollama-status-banner';
-  banner.setAttribute('role', 'status');
-  banner.setAttribute('aria-live', 'polite');
-  applyOllamaBannerContent(banner, state);
-  return banner;
-}
-
 export function updateAnalyzeProgress(_container: HTMLElement, state: AppStoreState): void {
   const task = state.activeTask;
   if (!task || task.kind !== 'analyze') {
@@ -368,8 +316,7 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
     activePill.className = 'checklist-pill';
     renderChecklistItems(activePill, getChecklistStates(state, realPct));
 
-    const ollamaBanner = createOllamaStatusBanner(state);
-    rightCol.append(activeRing.el, title, subtitle, ollamaBanner, activeBar.el, etaLine, activePill);
+    rightCol.append(activeRing.el, title, subtitle, activeBar.el, etaLine, activePill);
     card.append(thumbWrap, rightCol);
 
     const footnote = document.createElement('p');
@@ -672,8 +619,6 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
     const subtitle = document.createElement('p');
     subtitle.className = 'creating-caption-config__subtitle';
     subtitle.textContent = 'Customize captions, language, and clip duration before analyzing.';
-
-    const ollamaBanner = createOllamaStatusBanner(state);
 
     const presetRow = document.createElement('div');
     presetRow.className = 'creating-preset-row';
@@ -1074,7 +1019,7 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
 
     applyPreviewColors();
     syncControlStates();
-    configCol.append(title, subtitle, ollamaBanner, presetRow, controlsGrid, durSection, actions);
+    configCol.append(title, subtitle, presetRow, controlsGrid, durSection, actions);
     card.append(previewCol, configCol);
     screen.append(card);
     container.replaceChildren(screen);

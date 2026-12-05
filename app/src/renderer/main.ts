@@ -12,7 +12,6 @@ import {
   flushAnalyzeCaptionSettings,
   renderAnalyzeScreen,
   syncAnalyzeCaptionConfig,
-  updateAnalyzeOllamaBanner,
   updateAnalyzeProgress,
 } from './screens/analyzeScreen';
 import { renderExportScreen, syncExportCaptions } from './screens/exportScreen';
@@ -221,10 +220,31 @@ async function bootstrap(): Promise<void> {
       return;
     }
 
-    if (state.workspace === 'analyze' && (state.ollamaStatus !== lastOllamaStatus || state.ollamaModel !== lastOllamaModel)) {
+    if (
+      state.workspace === 'analyze' &&
+      state.ollamaStatus !== 'untested' &&
+      (state.ollamaStatus !== lastOllamaStatus || state.ollamaModel !== lastOllamaModel)
+    ) {
       lastOllamaStatus = state.ollamaStatus;
       lastOllamaModel = state.ollamaModel;
-      updateAnalyzeOllamaBanner(mainHost, state);
+      if (state.ollamaStatus === 'ok') {
+        const modelLabel = state.ollamaModel ? ` (${state.ollamaModel})` : '';
+        toasts.show(
+          `Ollama connected${modelLabel} — AI hook scoring & local translation active.`,
+          'ok',
+          5000,
+        );
+      } else if (state.ollamaStatus === 'offline') {
+        const tips = [
+          'Ollama is offline — Tip: install Ollama for smarter AI hook scoring & local caption translation.',
+          'Tip: Download Ollama to unlock local AI hook ranking and high-quality caption translation.',
+          'Using fast standard scoring — start Ollama anytime for AI-powered hook selection.',
+        ];
+        const tip = tips[Math.floor(Math.random() * tips.length)] ?? tips[0];
+        if (tip) {
+          toasts.show(tip, 'info', 5000);
+        }
+      }
     }
 
     if (!needsFullRender) return;
