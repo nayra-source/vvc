@@ -11,7 +11,7 @@ class LanguageSpec:
 
     code: str
     name: str
-    asr_code: str
+    asr_code: str | None
     nllb_code: str | None
     script: str
     unicode_ranges: tuple[tuple[int, int], ...]
@@ -41,6 +41,15 @@ _DEVANAGARI_RANGES: tuple[tuple[int, int], ...] = (
     (0x0900, 0x097F),  # Devanagari
     (0xA8E0, 0xA8FF),  # Devanagari Extended
 )
+
+_BENGALI_RANGES: tuple[tuple[int, int], ...] = ((0x0980, 0x09FF),)
+_GURMUKHI_RANGES: tuple[tuple[int, int], ...] = ((0x0A00, 0x0A7F),)
+_GUJARATI_RANGES: tuple[tuple[int, int], ...] = ((0x0A80, 0x0AFF),)
+_ORIYA_RANGES: tuple[tuple[int, int], ...] = ((0x0B00, 0x0B7F),)
+_TAMIL_RANGES: tuple[tuple[int, int], ...] = ((0x0B80, 0x0BFF),)
+_TELUGU_RANGES: tuple[tuple[int, int], ...] = ((0x0C00, 0x0C7F),)
+_KANNADA_RANGES: tuple[tuple[int, int], ...] = ((0x0C80, 0x0CFF),)
+_MALAYALAM_RANGES: tuple[tuple[int, int], ...] = ((0x0D00, 0x0D7F),)
 
 _ARABIC_RANGES: tuple[tuple[int, int], ...] = (
     (0x0600, 0x06FF),  # Arabic
@@ -315,17 +324,22 @@ LANGUAGE_REGISTRY: dict[str, LanguageSpec] = {
     ),
     "te": LanguageSpec(
         code="te", name="Telugu", asr_code="te", nllb_code="tel_Telu",
-        script="telugu", unicode_ranges=((0x0C00, 0x0C7F),),
+        script="telugu", unicode_ranges=_TELUGU_RANGES, font_script="telugu",
         recommended_whisper_model="small", prefer_nllb=True, ui_visible=False,
     ),
     "ta": LanguageSpec(
         code="ta", name="Tamil", asr_code="ta", nllb_code="tam_Taml",
-        script="tamil", unicode_ranges=((0x0B80, 0x0BFF),),
+        script="tamil", unicode_ranges=_TAMIL_RANGES, font_script="tamil",
         recommended_whisper_model="small", prefer_nllb=True, ui_visible=False,
     ),
     "bn": LanguageSpec(
         code="bn", name="Bengali", asr_code="bn", nllb_code="ben_Beng",
-        script="bengali", unicode_ranges=((0x0980, 0x09FF),),
+        script="bengali", unicode_ranges=_BENGALI_RANGES, font_script="bengali",
+        recommended_whisper_model="small", prefer_nllb=True, ui_visible=False,
+    ),
+    "as": LanguageSpec(
+        code="as", name="Assamese", asr_code="as", nllb_code="asm_Beng",
+        script="bengali", unicode_ranges=_BENGALI_RANGES, font_script="bengali",
         recommended_whisper_model="small", prefer_nllb=True, ui_visible=False,
     ),
     "mr": LanguageSpec(
@@ -335,22 +349,27 @@ LANGUAGE_REGISTRY: dict[str, LanguageSpec] = {
     ),
     "gu": LanguageSpec(
         code="gu", name="Gujarati", asr_code="gu", nllb_code="guj_Gujr",
-        script="gujarati", unicode_ranges=((0x0A80, 0x0AFF),),
+        script="gujarati", unicode_ranges=_GUJARATI_RANGES, font_script="gujarati",
+        recommended_whisper_model="small", prefer_nllb=True, ui_visible=False,
+    ),
+    "or": LanguageSpec(
+        code="or", name="Odia", asr_code=None, nllb_code="ory_Orya",
+        script="oriya", unicode_ranges=_ORIYA_RANGES, font_script="oriya",
         recommended_whisper_model="small", prefer_nllb=True, ui_visible=False,
     ),
     "kn": LanguageSpec(
         code="kn", name="Kannada", asr_code="kn", nllb_code="kan_Knda",
-        script="kannada", unicode_ranges=((0x0C80, 0x0CFF),),
+        script="kannada", unicode_ranges=_KANNADA_RANGES, font_script="kannada",
         recommended_whisper_model="small", prefer_nllb=True, ui_visible=False,
     ),
     "ml": LanguageSpec(
         code="ml", name="Malayalam", asr_code="ml", nllb_code="mal_Mlym",
-        script="malayalam", unicode_ranges=((0x0D00, 0x0D7F),),
+        script="malayalam", unicode_ranges=_MALAYALAM_RANGES, font_script="malayalam",
         recommended_whisper_model="small", prefer_nllb=True, ui_visible=False,
     ),
     "pa": LanguageSpec(
         code="pa", name="Punjabi", asr_code="pa", nllb_code="pan_Guru",
-        script="gurmukhi", unicode_ranges=((0x0A00, 0x0A7F),),
+        script="gurmukhi", unicode_ranges=_GURMUKHI_RANGES, font_script="gurmukhi",
         recommended_whisper_model="small", prefer_nllb=True, ui_visible=False,
     ),
 }
@@ -534,6 +553,53 @@ def tokenize_caption_text(text: str, language: str | None = None, *, cjk_chunk_s
             else:
                 out.append("".join(buf))
     return [t for t in out if t]
+
+
+def detect_dominant_font_script(text: str | None = None, language: str | None = None) -> str:
+    """Return the dominant font_script for caption text, using `language` as secondary hint."""
+    spec = get_language(language)
+    hint = spec.font_script if spec is not None else "latin"
+
+    if not text:
+        return hint
+
+    script_ranges: tuple[tuple[str, tuple[tuple[int, int], ...]], ...] = (
+        ("devanagari", _DEVANAGARI_RANGES),
+        ("bengali", _BENGALI_RANGES),
+        ("gurmukhi", _GURMUKHI_RANGES),
+        ("gujarati", _GUJARATI_RANGES),
+        ("oriya", _ORIYA_RANGES),
+        ("tamil", _TAMIL_RANGES),
+        ("telugu", _TELUGU_RANGES),
+        ("kannada", _KANNADA_RANGES),
+        ("malayalam", _MALAYALAM_RANGES),
+        ("arabic", _ARABIC_RANGES),
+        ("cjk_kr", _HANGUL_RANGES),
+        ("cjk_jp_kana", ((0x3040, 0x309F), (0x30A0, 0x30FF), (0x31F0, 0x31FF), (0xFF65, 0xFF9F))),
+        ("cjk_han", _CHINESE_RANGES),
+        ("cyrillic", _CYRILLIC_RANGES),
+    )
+
+    counts: dict[str, int] = {}
+    for ch in text:
+        cp = ord(ch)
+        if cp < 0x0400:
+            continue
+        for script_key, ranges in script_ranges:
+            if _in_ranges(cp, ranges):
+                counts[script_key] = counts.get(script_key, 0) + 1
+                break
+
+    if not counts:
+        return hint
+
+    if counts.get("cjk_jp_kana", 0) > 0:
+        counts["cjk_jp"] = counts.pop("cjk_jp_kana") + counts.pop("cjk_han", 0)
+    elif "cjk_han" in counts:
+        han_key = hint if hint in ("cjk_jp", "cjk_sc", "cjk_tc") else "cjk_sc"
+        counts[han_key] = counts.pop("cjk_han")
+
+    return max(counts.items(), key=lambda item: item[1])[0]
 
 
 def validate_script(

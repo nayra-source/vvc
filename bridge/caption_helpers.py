@@ -50,10 +50,11 @@ def build_caption_events_payload(
     out_w, out_h = final_size(aspect, fit, video_w, video_h, output_height)
     patched = apply_word_edits(transcript, word_edits)
     events = plan_caption_events(patched, t0, t1, style)
+    caption_text = " ".join(w.text for ev in events for w in ev.words)
     return {
         "out_w": int(out_w),
         "out_h": int(out_h),
-        "font_family": style.font if style.font else default_caption_font(patched.language),
+        "font_family": style.font if style.font else default_caption_font(patched.language, text=caption_text),
         "rtl": is_rtl_language(patched.language),
         "cjk": is_cjk_language(patched.language),
         "events": [

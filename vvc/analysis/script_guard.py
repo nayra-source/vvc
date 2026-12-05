@@ -77,7 +77,7 @@ def apply_language_postprocessing_and_guard(
                     logger.warning("Forced re-transcription failed: %s", exc)
     else:
         ok_pre, _, reason_pre = validate_script(raw_text, effective_spec.code, min_ratio=0.55)
-        if not ok_pre and reason_pre != "no_letters":
+        if not ok_pre and reason_pre != "no_letters" and effective_spec.asr_code is not None:
             msg = f"ASR script mismatch for '{effective_spec.name}' ({reason_pre}); re-running with forced '{effective_spec.asr_code}'."
             logger.warning(msg)
             notice = f"Detected script mismatch for {effective_spec.name}; re-ran with forced language."

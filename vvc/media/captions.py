@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from vvc.languages import (
-    get_language,
+    detect_dominant_font_script,
     is_cjk_language,
     is_rtl_language,
     tokenize_caption_text,
@@ -33,14 +33,21 @@ class CaptionEvent:
     words: list[CaptionWord]
 
 
-def default_caption_font(language: str | None = None) -> str:
+def default_caption_font(language: str | None = None, text: str | None = None) -> str:
     """Return bundled Noto Sans font when present, else platform-native sans-serif font."""
-    spec = get_language(language)
-    script = spec.font_script if spec is not None else "latin"
+    script = detect_dominant_font_script(text=text, language=language)
 
     if bundled_fonts_dir() is not None:
         noto_map = {
             "devanagari": "Noto Sans Devanagari",
+            "bengali": "Noto Sans Bengali",
+            "gurmukhi": "Noto Sans Gurmukhi",
+            "gujarati": "Noto Sans Gujarati",
+            "oriya": "Noto Sans Oriya",
+            "tamil": "Noto Sans Tamil",
+            "telugu": "Noto Sans Telugu",
+            "kannada": "Noto Sans Kannada",
+            "malayalam": "Noto Sans Malayalam",
             "arabic": "Noto Sans Arabic",
             "cjk_jp": "Noto Sans JP",
             "cjk_kr": "Noto Sans KR",
@@ -289,7 +296,8 @@ def build_ass(
     if not events:
         return None
 
-    font_name = style.font if style.font else default_caption_font(transcript.language)
+    caption_text = " ".join(w.text for ev in events for w in ev.words)
+    font_name = style.font if style.font else default_caption_font(transcript.language, text=caption_text)
     cjk_mode = is_cjk_language(transcript.language)
     rtl_mode = is_rtl_language(transcript.language)
     font_size = max(12, int(round(style.size_ratio * out_h)))
