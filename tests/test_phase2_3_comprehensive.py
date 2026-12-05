@@ -115,9 +115,7 @@ class TestLanguageCatalogAndMigration(unittest.TestCase):
         self.assertIsNotNone(m)
         ts_ids = re.findall(r"\{\s*id:\s*'([^']+)'", m.group(1))  # type: ignore[union-attr]
         self.assertEqual(set(catalog_ids), set(ts_ids))
-        self.assertIn("hi-latn", catalog_ids)
-        self.assertIn("hi-deva", catalog_ids)
-        self.assertIn("ur", catalog_ids)
+        self.assertEqual(catalog_ids, ["auto", "en", "hi-deva", "hi-latn", "zh", "ja", "ko"])
 
     def test_legacy_hindi_migration(self) -> None:
         self.assertEqual(migrate_legacy_language("hi", "hinglish"), "hi-latn")

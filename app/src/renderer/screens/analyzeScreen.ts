@@ -156,22 +156,13 @@ const CAPTION_PRESETS: ReadonlyArray<{
   ];
 
 const FALLBACK_LANGUAGES: ReadonlyArray<{ id: string; label: string; rtl: boolean; cjk: boolean; preview_words: string[] }> = [
-  { id: 'en', label: 'English', rtl: false, cjk: false, preview_words: ['WAIT', 'UNTIL', 'YOU', 'SEE', 'THIS'] },
   { id: 'auto', label: 'Auto-detect', rtl: false, cjk: false, preview_words: ['WAIT', 'UNTIL', 'YOU', 'SEE', 'THIS'] },
-  { id: 'es', label: 'Spanish', rtl: false, cjk: false, preview_words: ['ESPERA', 'HASTA', 'VER', 'ESTO'] },
-  { id: 'fr', label: 'French', rtl: false, cjk: false, preview_words: ['ATTENDS', 'DE', 'VOIR', 'ÇA'] },
-  { id: 'de', label: 'German', rtl: false, cjk: false, preview_words: ['WARTE', 'BIS', 'DU', 'DAS', 'SIEHST'] },
-  { id: 'pt', label: 'Portuguese', rtl: false, cjk: false, preview_words: ['ESPERE', 'ATÉ', 'VER', 'ISSO'] },
-  { id: 'it', label: 'Italian', rtl: false, cjk: false, preview_words: ['ASPETTA', 'DI', 'VEDERE', 'QUESTO'] },
-  { id: 'tr', label: 'Turkish', rtl: false, cjk: false, preview_words: ['BUNU', 'GÖRENE', 'KADAR', 'BEKLE'] },
-  { id: 'hi-latn', label: 'Hinglish (Roman)', rtl: false, cjk: false, preview_words: ['RUKO', 'ZARA', 'YEH', 'DEKHO'] },
+  { id: 'en', label: 'English', rtl: false, cjk: false, preview_words: ['WAIT', 'UNTIL', 'YOU', 'SEE', 'THIS'] },
   { id: 'hi-deva', label: 'Hindi (Devanagari)', rtl: false, cjk: false, preview_words: ['रुको', 'ज़रा', 'यह', 'देखो'] },
-  { id: 'ur', label: 'Urdu', rtl: true, cjk: false, preview_words: ['ذرا', 'رکو', 'یہ', 'دیکھو'] },
+  { id: 'hi-latn', label: 'Hinglish (Roman)', rtl: false, cjk: false, preview_words: ['RUKO', 'ZARA', 'YEH', 'DEKHO'] },
+  { id: 'zh', label: 'Chinese (Simplified)', rtl: false, cjk: true, preview_words: ['等等', '你看', '这个'] },
   { id: 'ja', label: 'Japanese', rtl: false, cjk: true, preview_words: ['これ', 'を', '見て', 'みて'] },
   { id: 'ko', label: 'Korean', rtl: false, cjk: false, preview_words: ['이걸', '꼭', '보세요'] },
-  { id: 'zh', label: 'Chinese (Simplified)', rtl: false, cjk: true, preview_words: ['等等', '你看', '这个'] },
-  { id: 'ar', label: 'Arabic', rtl: true, cjk: false, preview_words: ['انتظر', 'حتى', 'ترى', 'هذا'] },
-  { id: 'ru', label: 'Russian', rtl: false, cjk: false, preview_words: ['ПОДОЖДИ', 'ПОКА', 'УВИДИШЬ', 'ЭТО'] },
 ];
 
 function getLanguageList(state: AppStoreState): ReadonlyArray<{ id: string; label: string; rtl: boolean; cjk: boolean; preview_words: readonly string[] }> {
