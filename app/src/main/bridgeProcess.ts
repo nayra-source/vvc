@@ -780,7 +780,12 @@ export class BridgeProcess {
       this.pending.delete(msg.id);
       clearTimeout(pending.timer);
       if (msg.error) {
-        pending.reject(new Error(msg.error.message || `RPC error ${msg.error.code}`));
+        const errData = (msg.error as { data?: unknown }).data;
+        if (errData && typeof errData === 'object') {
+          pending.reject(new Error(`VVC_ERR:${JSON.stringify(errData)}`));
+        } else {
+          pending.reject(new Error(msg.error.message || `RPC error ${msg.error.code}`));
+        }
       } else {
         pending.resolve(msg.result);
       }
@@ -840,7 +845,17 @@ export class BridgeProcess {
     return new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`RPC timeout calling ${method}`));
+        reject(
+          new Error(
+            `VVC_ERR:${JSON.stringify({
+              code: 'BACKEND_UNAVAILABLE',
+              user_message: 'The background engine took too long to respond.',
+              user_hint: 'Please try again. If this keeps happening, restart the app.',
+              technical_detail: `RPC timeout calling ${method}`,
+              retryable: true,
+            })}`,
+          ),
+        );
       }, timeoutMs);
 
       this.pending.set(id, { resolve, reject, timer });

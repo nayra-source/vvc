@@ -3,6 +3,7 @@ import type { DownloadProgressPayload, StreamInfoSummary } from '../api/types';
 import { store, type AppStoreState } from '../state/store';
 import { createButton, createModal, createProgressBar, openConfirmModal, openConflictModal, type ModalHandle, type ProgressBarHandle, type ToastManager } from '../ui';
 import { probeAndLoadVideo } from './sourceScreen';
+import { formatError } from '../utils/errors';
 
 let activeModal: ModalHandle | null = null;
 let modalContainer: HTMLDivElement | null = null;
@@ -437,10 +438,15 @@ export async function triggerDownloadFetch(urlOverride?: string, toasts?: ToastM
   try {
     await client.downloadFetch(targetUrl, null);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const formatted = formatError(err, 'download');
     store.updateDownload({
       fetchState: 'error',
-      error: { code: 'fetch_failed', message: msg, hint: '', action: 'retry' },
+      error: {
+        code: formatted.code,
+        message: formatted.userMessage,
+        hint: formatted.userHint,
+        action: formatted.retryable ? 'retry' : 'none',
+      },
     });
   }
 }
@@ -508,8 +514,15 @@ export async function openDownloadModal(url: string, toasts: ToastManager): Prom
       conflict_policy: conflictPolicy,
       add_height_to_name: false,
     }).catch((err) => {
-      const msg = err instanceof Error ? err.message : String(err);
-      store.updateDownload({ error: { code: 'start_failed', message: msg, hint: '', action: 'retry' } });
+      const formatted = formatError(err, 'download');
+      store.updateDownload({
+        error: {
+          code: formatted.code,
+          message: formatted.userMessage,
+          hint: formatted.userHint,
+          action: formatted.retryable ? 'retry' : 'none',
+        },
+      });
     });
   };
 

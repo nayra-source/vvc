@@ -1,7 +1,8 @@
 import { client, toMediaUrl } from '../api/client';
 import type { CachedVideoEntry, VideoInfo } from '../api/types';
 import { store, type AppStoreState } from '../state/store';
-import { createButton, openConfirmModal, type ToastManager } from '../ui';
+import { createButton, openConfirmModal, showError, type ToastManager } from '../ui';
+import { formatError } from '../utils/errors';
 import { clearExportCaches } from './exportScreen';
 import { openDownloadModal } from './sourceDownload';
 
@@ -36,9 +37,8 @@ async function openCachedExports(videoPath: string, toasts: ToastManager): Promi
     }
     store.setWorkspace('export');
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
     store.update({ statusMessage: 'Ready' });
-    toasts.show(`Could not open clips: ${msg}`, 'danger');
+    showError(toasts, err, { context: 'open_clips' });
   }
 }
 
@@ -112,9 +112,8 @@ export async function probeAndLoadVideo(
     toasts.show(`Loaded ${info.path.split(/[/\\]/).pop() ?? 'video'}`, 'ok');
     return info;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
     store.update({ statusMessage: 'Probe failed' });
-    toasts.show(`Could not open video: ${msg}`, 'danger');
+    showError(toasts, err, { context: 'probe' });
     return null;
   }
 }
@@ -289,13 +288,13 @@ export function renderSourceScreen(container: HTMLElement, state: AppStoreState,
             assetProvisioning: { status: 'running', fraction: 0, message: 'Retrying setup…', error: null },
           });
           void client.assetsEnsure().catch((err) => {
-            const errMsg = err instanceof Error ? err.message : 'Connect to the internet and try again.';
+            const formatted = formatError(err, 'assets');
             store.update({
               assetProvisioning: {
                 status: 'error',
                 fraction: 0,
                 message: 'Internet connection needed to finish first-time setup',
-                error: errMsg,
+                error: `${formatted.userMessage} ${formatted.userHint}`,
               },
             });
           });
@@ -509,8 +508,7 @@ export function renderSourceScreen(container: HTMLElement, state: AppStoreState,
             void client.setSettings(next).then(() => {
               toasts.show('Recent videos cleared', 'info');
             }).catch((err) => {
-              const msg = err instanceof Error ? err.message : String(err);
-              toasts.show(`Could not clear recent videos: ${msg}`, 'danger');
+              showError(toasts, err, { context: 'settings' });
             });
           },
         });
@@ -618,8 +616,7 @@ export function renderSourceScreen(container: HTMLElement, state: AppStoreState,
               renderAnalyzedList([]);
               toasts.show('Video cache cleared', 'info');
             }).catch((err) => {
-              const msg = err instanceof Error ? err.message : String(err);
-              toasts.show(`Could not clear cache: ${msg}`, 'danger');
+              showError(toasts, err, { context: 'cache' });
             });
           },
         });
@@ -701,8 +698,7 @@ export function renderSourceScreen(container: HTMLElement, state: AppStoreState,
               renderAnalyzedList(cachedAnalyzedVideos);
               toasts.show('Cached analysis deleted', 'info');
             }).catch((err) => {
-              const msg = err instanceof Error ? err.message : String(err);
-              toasts.show(`Could not delete cache: ${msg}`, 'danger');
+              showError(toasts, err, { context: 'cache' });
             });
           },
         });

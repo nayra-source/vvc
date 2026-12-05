@@ -5,6 +5,7 @@ export * from './Card';
 export * from './Checkbox';
 export * from './ConfirmModal';
 export * from './ConflictModal';
+export * from './ErrorModal';
 export * from './Modal';
 export * from './ProgressBar';
 export * from './ProgressRing';

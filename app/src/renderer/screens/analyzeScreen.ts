@@ -1,7 +1,8 @@
 import { client, toMediaUrl } from '../api/client';
 import type { CaptionStyle } from '../api/types';
 import { store, type AppStoreState } from '../state/store';
-import { createButton, createCard, createProgressBar, createProgressRing, openConfirmModal, openSetupDownloadModal, type ProgressBarHandle, type ProgressRingHandle, type ToastManager } from '../ui';
+import { createButton, createCard, createProgressBar, createProgressRing, openConfirmModal, openErrorModal, openSetupDownloadModal, showError, type ProgressBarHandle, type ProgressRingHandle, type ToastManager } from '../ui';
+import { formatError } from '../utils/errors';
 import { OrganicProgressEngine, type ProgressSnapshot } from '../utils/progressEngine';
 
 let activeRing: ProgressRingHandle | null = null;
@@ -134,9 +135,13 @@ function startAnalysisTask(videoPath: string, force: boolean, toasts?: ToastMana
     statusMessage: label,
   });
   void client.analysisStart(videoPath, force).catch((err) => {
-    const msg = err instanceof Error ? err.message : String(err);
-    store.update({ activeTask: null, analysisError: msg, statusMessage: 'Analysis failed' });
-    toasts?.show(`Could not start analysis: ${msg}`, 'danger');
+    const formatted = formatError(err, 'analyze');
+    store.update({
+      activeTask: null,
+      analysisError: `${formatted.userMessage} ${formatted.userHint}`,
+      statusMessage: 'Analysis failed',
+    });
+    showError(toasts ?? null, err, { context: 'analyze' });
   });
 }
 
@@ -357,10 +362,22 @@ export function renderAnalyzeScreen(container: HTMLElement, state: AppStoreState
 
     const subtitle = document.createElement('p');
     subtitle.className = 'creating-progress-col__subtitle';
+    subtitle.setAttribute('role', 'alert');
     subtitle.textContent = state.analysisError;
 
     const actions = document.createElement('div');
     actions.className = 'creating-actions-row';
+
+    const detailsBtn = createButton({
+      label: 'Copy details',
+      variant: 'ghost',
+      onClick: () =>
+        openErrorModal(formatError(state.analysisError, 'analyze'), {
+          title: 'Could not finish creating clips',
+          toasts: toasts ?? null,
+        }),
+    });
+    actions.appendChild(detailsBtn.el);
 
     if (state.video) {
       const videoPath = state.video.path;

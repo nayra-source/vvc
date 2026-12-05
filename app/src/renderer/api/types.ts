@@ -348,7 +348,18 @@ export type BridgeEvent =
     }
   | { type: 'item'; kind: string; task_id?: string; name: string; payload: unknown }
   | { type: 'done'; kind: string; task_id?: string; cancelled: boolean; payload: unknown }
-  | { type: 'error'; kind: string; task_id?: string; message: string; traceback: string };
+  | {
+      type: 'error';
+      kind: string;
+      task_id?: string;
+      message: string;
+      traceback: string;
+      code?: string;
+      user_message?: string;
+      user_hint?: string;
+      retryable?: boolean;
+      technical_detail?: string;
+    };
 
 export interface ExportNamingPrefs {
   base_name: string;

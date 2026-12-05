@@ -8,6 +8,7 @@ from collections.abc import Callable
 from typing import Any
 
 from vvc.core.events import CancelToken, Emitter, Event
+from vvc.errors import map_exception
 from vvc.models import Cancelled, VVCError
 
 
@@ -107,8 +108,25 @@ class BackgroundTask:
             self._emitter.done(payload=None, cancelled=True)
         except VVCError as exc:
             logger.warning(f"Task '{self._kind}' user error: {exc}")
-            self._emitter.error(message=str(exc))
+            friendly = map_exception(exc, context=self._kind)
+            self._emitter.error(
+                message=friendly.user_message,
+                code=friendly.code,
+                user_message=friendly.user_message,
+                user_hint=friendly.user_hint,
+                retryable=friendly.retryable,
+                technical_detail=friendly.technical_detail,
+            )
         except Exception as exc:
             tb = traceback.format_exc()
             logger.error(f"Task '{self._kind}' unexpected error: {exc}\n{tb}")
-            self._emitter.error(message=f"Unexpected error: {exc}", traceback=tb)
+            friendly = map_exception(exc, context=self._kind)
+            self._emitter.error(
+                message=friendly.user_message,
+                traceback=tb,
+                code=friendly.code,
+                user_message=friendly.user_message,
+                user_hint=friendly.user_hint,
+                retryable=friendly.retryable,
+                technical_detail=friendly.technical_detail,
+            )

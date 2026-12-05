@@ -122,6 +122,11 @@ class ErrorEvent:
     kind: str
     message: str
     traceback: str = ""
+    code: str = "UNKNOWN"
+    user_message: str = ""
+    user_hint: str = ""
+    retryable: bool = True
+    technical_detail: str = ""
 
 
 Event = LogEvent | ProgressEvent | ItemEvent | DoneEvent | ErrorEvent
@@ -183,9 +188,30 @@ class Emitter:
         """Emit a DoneEvent indicating task completion."""
         self.sink(DoneEvent(kind=self.kind, payload=payload, cancelled=cancelled))
 
-    def error(self, message: str, traceback: str = "") -> None:
+    def error(
+        self,
+        message: str,
+        traceback: str = "",
+        *,
+        code: str = "UNKNOWN",
+        user_message: str = "",
+        user_hint: str = "",
+        retryable: bool = True,
+        technical_detail: str = "",
+    ) -> None:
         """Emit an ErrorEvent indicating a failure."""
-        self.sink(ErrorEvent(kind=self.kind, message=message, traceback=traceback))
+        self.sink(
+            ErrorEvent(
+                kind=self.kind,
+                message=message,
+                traceback=traceback,
+                code=code,
+                user_message=user_message or message,
+                user_hint=user_hint,
+                retryable=retryable,
+                technical_detail=technical_detail,
+            )
+        )
 
     def log_fn(self) -> LogFn:
         """Return a callable LogFn adapter suitable for analysis and media helpers."""

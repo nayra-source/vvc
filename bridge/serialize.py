@@ -349,6 +349,11 @@ def serialize_event(event: Event, task_id: str | None = None) -> dict[str, Any]:
         base["payload"] = serialize_event_payload(event.payload)
     elif isinstance(event, ErrorEvent):
         base["type"] = "error"
-        base["message"] = event.message
+        base["message"] = event.user_message or event.message
         base["traceback"] = event.traceback
+        base["code"] = event.code
+        base["user_message"] = event.user_message or event.message
+        base["user_hint"] = event.user_hint
+        base["retryable"] = bool(event.retryable)
+        base["technical_detail"] = event.technical_detail
     return base

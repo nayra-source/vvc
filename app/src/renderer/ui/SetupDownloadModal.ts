@@ -1,7 +1,8 @@
 import { client } from '../api/client';
 import type { RequirementsPlan } from '../api/types';
 import { store } from '../state/store';
-import { createButton, createModal, createProgressBar, type ModalHandle, type ToastManager } from './index';
+import { createButton, createModal, createProgressBar, showError, type ModalHandle, type ToastManager } from './index';
+import { formatError } from '../utils/errors';
 
 export function openSetupDownloadModal(opts: {
   plan: RequirementsPlan;
@@ -140,11 +141,11 @@ export function openSetupDownloadModal(opts: {
       });
     } catch (err) {
       downloading = false;
-      const msg = err instanceof Error ? err.message : String(err);
+      const formatted = formatError(err, 'assets');
       statusLine.style.color = 'var(--danger, #e5614a)';
-      statusLine.textContent = `Download failed: ${msg}`;
+      statusLine.textContent = `${formatted.userMessage} ${formatted.userHint}`;
       retryBtn.el.hidden = false;
-      toasts?.show('Setup download failed. You can retry or resume.', 'danger');
+      showError(toasts ?? null, err, { context: 'assets' });
     }
   };
 

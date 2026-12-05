@@ -1,7 +1,7 @@
 import { client, toMediaUrl } from '../api/client';
 import type { ScoredClip, VideoInfo } from '../api/types';
 import { store } from '../state/store';
-import { createButton, createModal, type ModalHandle, type ToastManager } from './index';
+import { createButton, createModal, showError, type ModalHandle, type ToastManager } from './index';
 
 function fmtSec(sec: number): string {
   return `${sec.toFixed(1)}s`;
@@ -123,8 +123,7 @@ export function openTrimModal(clip: ScoredClip, video: VideoInfo, toasts: ToastM
       void client.clipsUpdate(updated).then(() => {
         toasts.show('Trim saved', 'ok');
       }).catch((err) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        toasts.show(`Could not save trim: ${msg}`, 'danger');
+        showError(toasts, err, { context: 'trim' });
       });
       modal?.close();
     },

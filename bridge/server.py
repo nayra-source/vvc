@@ -234,15 +234,26 @@ def main(argv: list[str] | None = None) -> int:
                 if req_id is not None:
                     _send_error(req_id, exc.code, exc.message, exc.data)
             except ToolMissingError as exc:
+                logger.warning("Tool missing in RPC handler '%s': %s", method, exc)
                 if req_id is not None:
-                    _send_error(req_id, -32002, str(exc))
+                    from vvc.errors import map_exception
+
+                    friendly = map_exception(exc)
+                    _send_error(req_id, -32002, friendly.user_message, friendly.to_dict())
             except VVCError as exc:
+                logger.warning("User error in RPC handler '%s': %s", method, exc)
                 if req_id is not None:
-                    _send_error(req_id, -32001, str(exc))
+                    from vvc.errors import map_exception
+
+                    friendly = map_exception(exc)
+                    _send_error(req_id, -32001, friendly.user_message, friendly.to_dict())
             except Exception as exc:
-                logger.exception("Unhandled error in RPC handler")
+                logger.exception("Unhandled error in RPC handler '%s'", method)
                 if req_id is not None:
-                    _send_error(req_id, -32603, f"Internal error: {exc}")
+                    from vvc.errors import map_exception
+
+                    friendly = map_exception(exc)
+                    _send_error(req_id, -32603, friendly.user_message, friendly.to_dict())
     finally:
         ctx.shutdown()
         kill_active_processes()
