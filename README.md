@@ -37,7 +37,7 @@ Everything runs **100% locally**. Your videos are never uploaded anywhere, and t
 
 | Component | Minimum | Recommended |
 |---|---|---|
-| **macOS** | macOS 12 Monterey or later (`arm64` Apple Silicon; `x64` Intel via source build) | macOS 14+ on Apple Silicon (M1 / M2 / M3 / M4) |
+| **macOS** | macOS 14 Sonoma or later (`arm64` Apple Silicon; `x64` Intel via source build) | macOS 14+ on Apple Silicon (M1 / M2 / M3 / M4) |
 | **Windows** | Windows 10 64-bit (`21H2+`, `x64`) | Windows 11 (`x64`) |
 | **Linux** | Ubuntu 22.04+, Debian 12+, Fedora 38+, or equivalent 64-bit distro (`x86_64`, `glibc` 2.35+, FUSE2 for `.AppImage`) | Ubuntu 22.04 / 24.04 LTS (`x86_64`) |
 | **Processor (CPU)** | 4-core 64-bit CPU | 6+ cores or Apple Silicon (faster local analysis & 1080p clip rendering) |
@@ -54,7 +54,7 @@ Everything runs **100% locally**. Your videos are never uploaded anywhere, and t
 
 ### macOS (Apple Silicon)
 1. **Download:** Grab `vvc-1.3.1-macos-arm64.dmg` (or `.zip`) from [**GitHub Releases**](https://github.com/nayra-source/vvc/releases/latest).
-2. **Install & Launch:** Open the `.dmg` and drag **Viral Video Clipper** to **Applications**. On first launch, unsigned/ad-hoc builds trigger Gatekeeper — open **System Settings → Privacy & Security** and click **Open Anyway** once.
+2. **Install & Launch:** Open the `.dmg` and drag **Viral Video Clipper** to **Applications**. Because this build is unsigned/ad-hoc signed, Gatekeeper blocks the first launch — click **Done**, open **System Settings → Privacy & Security**, and click **Open Anyway** once. First launch may take 1–3 minutes while macOS verifies the bundled engine; subsequent launches start in a few seconds.
 3. **First-Run Auto-Setup:** VVC checks for FFmpeg, Deno, YuNet, Light-ASD, and Whisper `base` in your per-user app-data folder (`~/Library/Application Support/ViralVideoClipper`). Any missing component is downloaded automatically once with live MB/percentage progress; once finished, click **Close** on the completion card to continue. Subsequent runs work offline.
 4. **Create Clips (3 Steps):**
    - **Step 1 — Add video:** Drag & drop a video file (`Cmd+O`), pick a recent video, or paste a public URL (`Cmd+Shift+D`). Link downloads preserve the creator's original audio track (avoiding auto-dubbed tracks), show live progress, and let you launch **Create Viral Clips** directly.
@@ -68,7 +68,7 @@ Everything runs **100% locally**. Your videos are never uploaded anywhere, and t
 
 ### Windows (64-bit)
 1. **Download:** Grab `vvc-1.3.1-windows-x64.exe` from [**GitHub Releases**](https://github.com/nayra-source/vvc/releases/latest).
-2. **Install & Launch:** Run the installer. If Windows SmartScreen displays *"Windows protected your PC"*, click **More info** → **Run anyway**.
+2. **Install & Launch:** Run the installer. Because the installer is unsigned, Windows SmartScreen may display *"Windows protected your PC"* — click **More info** → **Run anyway**. First launch may take a moment while Windows Defender scans the bundled engine.
 3. **First-Run Auto-Setup:** Missing runtime tools or AI models are automatically downloaded into `%APPDATA%\ViralVideoClipper` on first use; subsequent runs work offline from cache.
 4. **Create Clips (3 Steps):** Same 3-step workflow (`Ctrl+O` to open, `Ctrl+Shift+D` for link, `Space` to play/pause inline card previews, `Ctrl+1/2/3` to switch steps).
 5. **Storage Locations:**
@@ -84,7 +84,7 @@ Everything runs **100% locally**. Your videos are never uploaded anywhere, and t
    chmod +x vvc-1.3.1-linux-x64.AppImage
    ./vvc-1.3.1-linux-x64.AppImage
    ```
-   *(Pass `--no-sandbox` if your kernel restricts Electron's SUID sandbox.)*
+   *(Pass `--no-sandbox` if your kernel restricts Electron's SUID sandbox. If FUSE2 / `libfuse2` is not installed, extract and run with `./vvc-1.3.1-linux-x64.AppImage --appimage-extract && ./squashfs-root/vvc --no-sandbox`.)*
 3. **First-Run Auto-Setup:** Any missing tools/models are automatically downloaded into `~/.local/share/ViralVideoClipper` once; offline runs work from cache afterward.
 4. **Create Clips (3 Steps):** Same 3-step workflow (`Ctrl+O`, `Ctrl+Shift+D`, `Space`, `Ctrl+1/2/3`).
 5. **Storage Locations:**
