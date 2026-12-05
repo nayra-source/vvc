@@ -32,7 +32,7 @@ function allowReturnedMedia(method: string, result: unknown): void {
 }
 
 function getRpcTimeoutMs(method: string): number {
-  if (method === 'captions.retranscribe' || method === 'assets.ensure' || method === 'selftest.run') {
+  if (method === 'assets.ensure' || method === 'selftest.run') {
     return 180_000;
   }
   if (method === 'preview.clip' || method === 'preview.play_external' || method === 'reframe.preview') {

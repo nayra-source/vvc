@@ -461,18 +461,6 @@ export const client = {
     };
   },
 
-  async captionsRetranscribe(language: string | null): Promise<{ language: string; updated: boolean; clips?: ScoredClip[] }> {
-    const raw = await getBridgeApi().bridgeCall('captions.retranscribe', { language });
-    if (!isRecord(raw)) {
-      return { language: language ?? 'auto', updated: false };
-    }
-    return {
-      language: typeof raw.language === 'string' ? raw.language : (language ?? 'auto'),
-      updated: Boolean(raw.updated),
-      ...(Array.isArray(raw.clips) ? { clips: raw.clips as ScoredClip[] } : {}),
-    };
-  },
-
   async exportStart(
     settings: ExportSettings,
     opts?: {
