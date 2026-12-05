@@ -14,7 +14,7 @@ from vvc.analysis.audio import analyze_audio, load_wav_mono, temp_wav
 from vvc.analysis.candidates import generate_candidates
 from vvc.analysis.script_guard import apply_language_postprocessing_and_guard
 from vvc.analysis.scoring import score_candidates, select_qualified_clips
-from vvc.analysis.text import OllamaClient, build_translations_with_status
+from vvc.analysis.text import OllamaClient, translate_single_language
 from vvc.analysis.transcribe import Transcriber, create_transcriber
 from vvc.analysis.translate import NllbTranslator, normalize_iso_lang
 from vvc.analysis.visual import analyze_visual
@@ -299,16 +299,13 @@ class AnalysisPipeline:
                 audio_telem["timestampHint"] = peak_ts
             _update_combined_progress("audio_features", 0.90, "Audio analysis complete", audio_telem)
 
-        # 6. Post-ASR script guard, unified post-processing (e.g. Hinglish), and explicit translation
+        # 6. Post-ASR script guard, unified post-processing (e.g. Hinglish), and explicit single-language translation
         translations: dict[str, Transcript] = {}
         if not transcript.is_empty:
             self.cancel.raise_if_cancelled()
             target_spec = resolve_caption_language(self.settings)
             detected_asr = get_asr_code(transcript.language)
             target_asr = target_spec.asr_code if target_spec is not None else None
-            translations = {"auto": transcript}
-            if detected_asr is not None:
-                translations[detected_asr] = transcript
 
             if target_asr is not None and target_asr != detected_asr:
                 self.emit.progress("captions_prep", 0.90, f"Translating captions ({target_asr})...")
@@ -329,17 +326,15 @@ class AnalysisPipeline:
                 def _on_tr_prog(frac: float, msg: str = "") -> None:
                     self.emit.progress("captions_prep", 0.90 + max(0.0, min(1.0, frac)) * 0.04, msg)
 
-                outcome = build_translations_with_status(
+                translated_tr, engine_used, unavailable_reason = translate_single_language(
                     transcript=transcript,
-                    target_languages=(target_asr,),
+                    target_language=target_asr,
                     llm=ollama_tr,
                     nllb=nllb_tr,
                     cancel=self.cancel,
                     on_progress=_on_tr_prog,
                     log=self.emit.log_fn(),
                 )
-                translations.update(outcome.translations)
-                translated_tr = outcome.translations.get(target_asr)
                 if translated_tr is not None and not translated_tr.is_empty:
                     transcript = translated_tr
                     if self.cache is not None:
@@ -348,7 +343,7 @@ class AnalysisPipeline:
                                 resolved_video,
                                 self.settings.whisper_model,
                                 target_asr,
-                                outcome.engine_used,
+                                engine_used,
                                 translated_tr,
                             )
                         except Exception:
@@ -356,9 +351,9 @@ class AnalysisPipeline:
                 self.emit.item(
                     "translation_status",
                     {
-                        "engine": outcome.engine_used,
+                        "engine": engine_used,
                         "target_lang": target_asr,
-                        "reason": outcome.unavailable_reason,
+                        "reason": unavailable_reason,
                     },
                 )
 
@@ -383,10 +378,8 @@ class AnalysisPipeline:
                 retranscribe_fn=_retranscribe_forced if self._transcriber is not None else None,
                 emit=self.emit,
             )
-            if target_spec is not None:
-                translations[target_spec.code] = transcript
-            else:
-                translations["auto"] = transcript
+            active_key = target_spec.code if target_spec is not None else (transcript.language or "auto")
+            translations = {active_key: transcript}
 
         # 7. Assemble AnalysisResult and save to cache
         result = AnalysisResult(

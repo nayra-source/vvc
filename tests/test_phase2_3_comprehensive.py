@@ -325,6 +325,52 @@ class TestRequirementsResolverAndSetupBox(unittest.TestCase):
                 r3 = handle_captions_retranscribe(ctx, {"language": "hi-deva"})
                 self.assertEqual(r3["language"], "hi-deva")
                 self.assertEqual(ctx.settings.analysis.language, "hi-deva")
+                self.assertEqual(list((ctx.analysis.translations or {}).keys()), ["hi-deva"])
+
+    def test_pipeline_stores_only_single_active_language_track(self) -> None:
+        from contextlib import nullcontext
+        from unittest.mock import patch
+        import numpy as np
+        from vvc.core.events import CancelToken, Emitter
+        from vvc.core.pipeline import AnalysisPipeline
+        from vvc.models import VideoInfo
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            vid = root / "sample.mp4"
+            vid.write_bytes(b"fake")
+            from vvc.platform_utils import AppDirs
+            dirs = AppDirs(
+                config=root / "cfg", cache=root / "cache", logs=root / "logs",
+                models=root / "models", temp=root / "tmp", bin=root / "bin",
+            )
+            for d in (dirs.config, dirs.cache, dirs.logs, dirs.models, dirs.temp, dirs.bin):
+                d.mkdir(parents=True, exist_ok=True)
+            fake_tr = MagicMock()
+            fake_tr.transcribe.return_value = Transcript(
+                language="hi",
+                segments=[Segment("आपका नाम क्या है", 0.0, 2.0, [Word("आपका", 0.0, 0.5), Word("नाम", 0.5, 1.0), Word("क्या", 1.0, 1.5), Word("है", 1.5, 2.0)])],
+            )
+            info = VideoInfo(path=vid, duration=4.0, fps=30.0, width=640, height=360, has_audio=True, video_codec="h264", audio_codec="aac", size_bytes=100)
+            with (
+                patch("vvc.core.pipeline.probe", return_value=info),
+                patch("vvc.core.pipeline.temp_wav", return_value=nullcontext(root / "a.wav")),
+                patch("vvc.core.pipeline.load_wav_mono", return_value=(np.zeros(16000, dtype=np.float32), 16000)),
+                patch("vvc.core.pipeline.analyze_audio", return_value=MagicMock(spikes=np.zeros(0, dtype=bool), rms_db=np.zeros(0, dtype=np.float32), hop_s=0.1)),
+                patch("vvc.core.pipeline.analyze_visual", return_value=MagicMock(motion_scores=None, motion=[], scene_cuts=[], faces=[])),
+            ):
+                pipe = AnalysisPipeline(
+                    hw=_dummy_hw(),
+                    settings=AnalysisSettings(language="hi-latn"),
+                    dirs=dirs,
+                    cache=None,
+                    emit=Emitter(kind="analyze", sink=lambda _e: None),
+                    cancel=CancelToken(),
+                    transcriber=fake_tr,
+                )
+                res = pipe.analyze(vid, force=True)
+            self.assertEqual(list(res.translations.keys()), ["hi-latn"])
+            self.assertEqual(res.transcript.language, "hi-latn")
 
 
 if __name__ == "__main__":

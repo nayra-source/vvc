@@ -514,7 +514,7 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
 
     const getStyleSnapshot = (s: AppStoreState): { enabled: boolean; style: CaptionStyle; lang: string } => {
       const exp = s.settings?.export;
-      const rawLang = s.settings?.analysis.language;
+      const rawLang = s.analysis?.language || s.settings?.analysis.language;
       const lang = rawLang === null ? 'auto' : (rawLang || 'en');
       return {
         enabled: exp?.captions ?? true,

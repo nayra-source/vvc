@@ -339,6 +339,31 @@ def build_translations_with_status(
     )
 
 
+def translate_single_language(
+    transcript: Transcript,
+    target_language: str,
+    llm: OllamaClient | None,
+    nllb: NllbTranslator | None = None,
+    cancel: Any | None = None,
+    on_progress: Any | None = None,
+    log: Any | None = None,
+) -> tuple[Transcript | None, str, str | None]:
+    """Translate `transcript` into a single `target_language`, returning `(translated_tr, engine_used, unavailable_reason)`."""
+    norm_target = normalize_iso_lang(target_language)
+    if norm_target is None:
+        return None, "none", "unsupported_language"
+    outcome = build_translations_with_status(
+        transcript=transcript,
+        target_languages=(norm_target,),
+        llm=llm,
+        nllb=nllb,
+        cancel=cancel,
+        on_progress=on_progress,
+        log=log,
+    )
+    return outcome.translations.get(norm_target), outcome.engine_used, outcome.unavailable_reason
+
+
 def build_multilang_translations(
     transcript: Transcript,
     target_languages: tuple[str, ...],

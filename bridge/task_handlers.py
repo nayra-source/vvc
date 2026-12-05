@@ -1559,7 +1559,7 @@ def handle_captions_retranscribe(ctx: BridgeContext, params: dict[str, Any]) -> 
     import os
     from bridge.serialize import serialize_scored_clip
     from vvc.analysis.audio import load_wav_mono, temp_wav
-    from vvc.analysis.text import OllamaClient, build_translations_with_status
+    from vvc.analysis.text import OllamaClient, translate_single_language
     from vvc.analysis.transcribe import create_transcriber
     from vvc.analysis.translate import NllbTranslator
     from vvc.config import DEFAULT_TRANSLATION_MODEL
@@ -1622,31 +1622,28 @@ def handle_captions_retranscribe(ctx: BridgeContext, params: dict[str, Any]) -> 
             device="cpu",
             compute_type="int8",
         )
-        outcome = build_translations_with_status(
+        translated_tr, engine_used, _reason = translate_single_language(
             transcript=source_tr,
-            target_languages=(language,),
+            target_language=target_asr,
             llm=llm_tr,
             nllb=nllb_tr,
             log=emit_tr.log_fn(),
         )
-        translated_tr = outcome.translations.get(language) or outcome.translations.get(target_asr or "")
         if translated_tr is not None and not translated_tr.is_empty:
             translated_tr, _ = apply_language_postprocessing_and_guard(translated_tr, target_spec, emit=emit_tr)
-            new_translations = dict(ctx.analysis.translations or {})
-            new_translations[lang_key] = translated_tr
             ctx.analysis = dataclasses.replace(
                 ctx.analysis,
                 transcript=translated_tr,
                 language_hint=language,
-                translations=new_translations,
+                translations={lang_key: translated_tr},
             )
             if ctx.cache is not None:
                 try:
                     ctx.cache.save_translation(
                         ctx.video.path,
                         ctx.settings.analysis.whisper_model,
-                        language,
-                        outcome.engine_used,
+                        target_asr,
+                        engine_used,
                         translated_tr,
                     )
                 except Exception:
@@ -1655,7 +1652,7 @@ def handle_captions_retranscribe(ctx: BridgeContext, params: dict[str, Any]) -> 
             return {
                 "language": translated_tr.language or lang_key,
                 "updated": True,
-                "engine": outcome.engine_used,
+                "engine": engine_used,
                 "clips": [serialize_scored_clip(c) for c in ctx.clips],
             }
 
@@ -1710,13 +1707,11 @@ def handle_captions_retranscribe(ctx: BridgeContext, params: dict[str, Any]) -> 
 
     new_transcript, _ = apply_language_postprocessing_and_guard(new_transcript, target_spec, emit=emit)
 
-    new_translations = dict(ctx.analysis.translations or {})
-    new_translations[lang_key] = new_transcript
     ctx.analysis = dataclasses.replace(
         ctx.analysis,
         transcript=new_transcript,
         language_hint=language,
-        translations=new_translations,
+        translations={lang_key: new_transcript},
     )
     if ctx.cache is not None:
         try:
