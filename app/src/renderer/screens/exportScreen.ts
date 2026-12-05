@@ -166,6 +166,24 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
   let capPrimary = curCapStyle?.primary_color || '#FFFFFF';
   let capHighlight = curCapStyle?.highlight_color || '#FFD400';
   let persistCapTimer: number | null = null;
+  let pendingCapPersist = false;
+
+  const flushCaptionStyleSave = async (): Promise<void> => {
+    if (persistCapTimer !== null) {
+      window.clearTimeout(persistCapTimer);
+      persistCapTimer = null;
+    }
+    if (!pendingCapPersist) return;
+    pendingCapPersist = false;
+    const latest = store.getState().settings;
+    if (!latest) return;
+    try {
+      await client.setSettings(latest);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      toasts.show(`Could not save caption style: ${msg}`, 'danger');
+    }
+  };
 
   const applyInlineCaptionStyle = (persistNow: boolean): void => {
     const s = store.getState().settings;
@@ -179,25 +197,18 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
     };
     next.export.caption_style = nextStyle;
     store.setSettings(next);
+    pendingCapPersist = true;
 
     if (persistCapTimer !== null) {
       window.clearTimeout(persistCapTimer);
       persistCapTimer = null;
     }
-    const saveToBridge = (): void => {
-      const latest = store.getState().settings;
-      if (!latest) return;
-      void client.setSettings(latest).catch((err) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        toasts.show(`Could not save caption style: ${msg}`, 'danger');
-      });
-    };
     if (persistNow) {
-      saveToBridge();
+      void flushCaptionStyleSave();
     } else {
       persistCapTimer = window.setTimeout(() => {
         persistCapTimer = null;
-        saveToBridge();
+        void flushCaptionStyleSave();
       }, 300);
     }
   };
@@ -1002,6 +1013,7 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
     onClick: () => {
       if (isPreparingExport) return;
       void (async () => {
+        await flushCaptionStyleSave();
         const curState = store.getState();
         const curSettings = curState.settings;
         if (!curSettings) return;

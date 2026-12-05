@@ -129,14 +129,26 @@ test('Full E2E flow: Add video -> Creating -> Export (Inline preview, Trim, Capt
     await page.locator('[data-testid="export-caption-position"]').selectOption('top');
     await page.locator('[data-testid="export-caption-primary-color"]').fill('#00ffaa');
     await page.locator('[data-testid="export-caption-highlight-color"]').fill('#ff0055');
-    await page.waitForTimeout(450);
+    await page.waitForTimeout(1000);
 
     const playbackAfter = await livePreviewVideo.evaluate((v: HTMLVideoElement) => ({
       paused: v.paused,
       currentTime: v.currentTime,
     }));
     expect(playbackAfter.paused).toBe(false);
-    expect(playbackAfter.currentTime).toBeGreaterThanOrEqual(tBefore);
+    expect(playbackAfter.currentTime).toBeGreaterThan(tBefore);
+
+    // Verify UI caption style is persisted via settings.get (and ready for export.start)
+    const persistedStyle = await page.evaluate(async () => {
+      const w = window as unknown as { vvc: { bridgeCall: (m: string, p?: Record<string, unknown>) => Promise<Record<string, unknown>> } };
+      const res = await w.vvc.bridgeCall('settings.get', {});
+      const exp = res.export as Record<string, unknown>;
+      return exp.caption_style as Record<string, unknown>;
+    });
+    expect(persistedStyle.position).toBe('top');
+    expect(String(persistedStyle.primary_color).toLowerCase()).toBe('#00ffaa');
+    expect(String(persistedStyle.highlight_color).toLowerCase()).toBe('#ff0055');
+
     await previewModal.locator('.clip-card__close-btn').click();
     await expect(previewModal).toBeHidden();
 
