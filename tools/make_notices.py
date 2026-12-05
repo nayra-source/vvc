@@ -76,7 +76,7 @@ def build_notices() -> str:
         "   - Silero VAD ONNX (bundled with faster-whisper): MIT License",
         "   - VADER Sentiment Lexicon: MIT License",
         "   - Inter & JetBrains Mono Fonts: SIL Open Font License 1.1 (see app/assets/fonts/LICENSE-*.txt)",
-        "   - Noto Sans Fonts (Latin, Cyrillic, Devanagari, Arabic, JP, KR, SC): SIL Open Font License 1.1 (see assets/fonts/OFL.txt)",
+        "   - Noto Sans Fonts (Latin, Cyrillic, Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam, Arabic, CJK JP/KR/SC/TC): SIL Open Font License 1.1 (see assets/fonts/OFL*.txt and assets/fonts/FONTS-MANIFEST.json)",
         "",
         "4. Electron & Production Node Dependencies",
     ]

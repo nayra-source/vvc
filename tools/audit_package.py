@@ -157,16 +157,24 @@ def main() -> int:
         res = app_dir / "Contents" / "Resources" if sys.platform == "darwin" else app_dir / "resources"
         print(f"App bundle:    {app_dir} ({dir_size_mb(app_dir):.1f} MB)")
         exe_ext = ".exe" if sys.platform.startswith("win") else ""
+        font_reqs: list[str] = ["assets/fonts/FONTS-MANIFEST.json", "assets/fonts/OFL.txt"]
+        manifest_path = ROOT / "assets" / "fonts" / "FONTS-MANIFEST.json"
+        if manifest_path.is_file():
+            manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            seen_ofl: set[str] = set()
+            for f_entry in manifest_data.get("fonts", []):
+                font_reqs.append(f"assets/fonts/{f_entry['file']}")
+                ofl_f = f_entry.get("license_file")
+                if ofl_f and ofl_f not in seen_ofl:
+                    seen_ofl.add(ofl_f)
+                    font_reqs.append(f"assets/fonts/{ofl_f}")
         for req_rel in (
             f"vvc-bridge/vvc-bridge{exe_ext}",
             f"bin/{PLATFORM_BIN_DIR}/ffmpeg{exe_ext}",
             f"bin/{PLATFORM_BIN_DIR}/ffprobe{exe_ext}",
             f"bin/{PLATFORM_BIN_DIR}/deno{exe_ext}",
             "assets/face_detection_yunet_2023mar.onnx",
-            "assets/fonts/NotoSans-Bold.ttf",
-            "assets/fonts/NotoSansDevanagari-Bold.ttf",
-            "assets/fonts/NotoSansArabic-Bold.ttf",
-            "assets/fonts/OFL.txt",
+            *font_reqs,
             "models/base/model.bin",
             "THIRD_PARTY_NOTICES.txt",
             "LICENSE.txt",
