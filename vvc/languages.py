@@ -375,7 +375,7 @@ LANGUAGE_REGISTRY: dict[str, LanguageSpec] = {
 }
 
 UI_LANGUAGE_ORDER: tuple[str, ...] = (
-    "en", "es", "fr", "de", "pt", "it", "tr", "hi-latn", "hi-deva", "ur", "ja", "ko", "zh", "ar", "ru",
+    "en", "hi-deva", "hi-latn", "zh", "ja", "ko",
 )
 
 
@@ -596,7 +596,8 @@ def detect_dominant_font_script(text: str | None = None, language: str | None = 
     if counts.get("cjk_jp_kana", 0) > 0:
         counts["cjk_jp"] = counts.pop("cjk_jp_kana") + counts.pop("cjk_han", 0)
     elif "cjk_han" in counts:
-        han_key = hint if hint in ("cjk_jp", "cjk_sc", "cjk_tc") else "cjk_sc"
+        # Han-only text uses the language code as hint; default without hint is cjk_sc.
+        han_key = hint if hint in ("cjk_jp", "cjk_sc", "cjk_tc", "cjk_kr") else "cjk_sc"
         counts[han_key] = counts.pop("cjk_han")
 
     return max(counts.items(), key=lambda item: item[1])[0]

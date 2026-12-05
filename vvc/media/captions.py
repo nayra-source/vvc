@@ -52,7 +52,7 @@ def default_caption_font(language: str | None = None, text: str | None = None) -
             "cjk_jp": "Noto Sans JP",
             "cjk_kr": "Noto Sans KR",
             "cjk_sc": "Noto Sans SC",
-            "cjk_tc": "Noto Sans SC",
+            "cjk_tc": "Noto Sans TC",
         }
         return noto_map.get(script, "Noto Sans")
 
@@ -192,6 +192,9 @@ def plan_caption_events(
     t0: float,
     t1: float,
     style: CaptionStyle,
+    *,
+    out_w: int = 0,
+    out_h: int = 0,
 ) -> list[CaptionEvent]:
     """Plan non-overlapping, clip-relative caption events for [t0, t1]."""
     raw_words = transcript.words_between(t0, t1)
@@ -204,6 +207,10 @@ def plan_caption_events(
 
     clip_dur = max(0.1, t1 - t0)
     max_cjk_chars = max(8, max(1, style.words_per_line) * 3)
+    if cjk_mode and out_w > 0 and out_h > 0:
+        font_size = max(12, int(round(style.size_ratio * out_h)))
+        avail_w = max(font_size, out_w - 40)  # PlayResX minus MarginL (20) + MarginR (20)
+        max_cjk_chars = min(max_cjk_chars, max(1, avail_w // font_size))
 
     # Group words into lines of <= words_per_line (or char budget for CJK), breaking also on gaps >= 0.6s or sentence punctuation
     lines: list[list[Word]] = []
@@ -292,7 +299,7 @@ def build_ass(
     out_path: Path,
 ) -> Path | None:
     """Generate an Advanced SubStation Alpha (.ass) subtitle file for the clip [t0, t1]."""
-    events = plan_caption_events(transcript, t0, t1, style)
+    events = plan_caption_events(transcript, t0, t1, style, out_w=out_w, out_h=out_h)
     if not events:
         return None
 

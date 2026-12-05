@@ -1,0 +1,15 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 608
+PlayResY: 1080
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Viral,Noto Sans Telugu,59,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,3.0,1,2,20,20,86,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:00.70,Viral,,0,0,0,,{\c&H0000D4FF}నమస్కారం{\c&H00FFFFFF} ప్రపంచం చూడండి
+Dialogue: 0,0:00:00.70,0:00:01.40,Viral,,0,0,0,,నమస్కారం {\c&H0000D4FF}ప్రపంచం{\c&H00FFFFFF} చూడండి
+Dialogue: 0,0:00:01.40,0:00:02.00,Viral,,0,0,0,,నమస్కారం ప్రపంచం {\c&H0000D4FF}చూడండి{\c&H00FFFFFF}

@@ -49,7 +49,7 @@ def build_caption_events_payload(
     style = _parse_caption_style(raw_style) if isinstance(raw_style, dict) else _parse_caption_style({})
     out_w, out_h = final_size(aspect, fit, video_w, video_h, output_height)
     patched = apply_word_edits(transcript, word_edits)
-    events = plan_caption_events(patched, t0, t1, style)
+    events = plan_caption_events(patched, t0, t1, style, out_w=out_w, out_h=out_h)
     caption_text = " ".join(w.text for ev in events for w in ev.words)
     return {
         "out_w": int(out_w),
