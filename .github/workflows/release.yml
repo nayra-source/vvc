@@ -97,13 +97,13 @@ jobs:
         shell: bash
         run: |
           "$VENV_PY" tools/verify_packaged_bridge.py app/release/mac-arm64/vvc.app \
-            --check-codesign --check-quarantine --negative-test
+            --check-codesign --check-quarantine --negative-test --check-caption-fonts
 
       - name: Verify packaged bridge & VC++ runtime DLLs (Windows)
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          "$VENV_PY" tools/verify_packaged_bridge.py app/release/win-unpacked --negative-test
+          "$VENV_PY" tools/verify_packaged_bridge.py app/release/win-unpacked --negative-test --check-caption-fonts
           "$VENV_PY" -m pip install pefile
           "$VENV_PY" -c '
           import pathlib, pefile
@@ -136,7 +136,7 @@ jobs:
         run: |
           APPIMAGE=$(ls app/release/*.AppImage | head -n 1)
           chmod +x "$APPIMAGE"
-          "$VENV_PY" tools/verify_packaged_bridge.py "$APPIMAGE" --negative-test
+          "$VENV_PY" tools/verify_packaged_bridge.py "$APPIMAGE" --negative-test --check-caption-fonts
 
           TMP_EX=$(mktemp -d)
           (cd "$TMP_EX" && "$OLDPWD/$APPIMAGE" --appimage-extract >/dev/null)
@@ -164,6 +164,11 @@ jobs:
 
           docker run --rm -v "$BRIDGE_DIR:/opt/vvc-bridge:ro" ubuntu:22.04 \
             env -i PATH=/usr/bin:/bin HOME=/tmp/vvc-home /opt/vvc-bridge/vvc-bridge --self-test
+          docker run --rm \
+            -v "$TMP_EX/squashfs-root:/opt/vvc:ro" \
+            -v "$PWD/tools/verify_packaged_bridge.py:/tmp/verify_packaged_bridge.py:ro" \
+            ubuntu:22.04 \
+            python3 /tmp/verify_packaged_bridge.py /opt/vvc --check-caption-fonts
           rm -rf "$TMP_EX"
 
       - name: Audit packaged bundle
