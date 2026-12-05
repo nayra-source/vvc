@@ -1,5 +1,5 @@
 import { client, toMediaUrl } from '../api/client';
-import type { CaptionEventItem, CaptionStyle, ScoredClip } from '../api/types';
+import type { CaptionEventItem, CaptionEventsResult, CaptionStyle, ScoredClip } from '../api/types';
 import { store, type AppStoreState } from '../state/store';
 import { createBadge, createButton, createCheckbox, openConfirmModal, openConflictModal, type ToastManager } from '../ui';
 import { openTrimModal } from '../ui/TrimModal';
@@ -7,7 +7,7 @@ import { plural } from '../utils/format';
 
 const clipThumbCache = new Map<string, string>();
 const clipPreviewCache = new Map<string, string>();
-const clipCaptionEventsCache = new Map<string, CaptionEventItem[]>();
+const clipCaptionEventsCache = new Map<string, CaptionEventsResult>();
 const exportCaptionSyncMap = new WeakMap<HTMLElement, Set<(state: AppStoreState, reloadEvents?: boolean) => void>>();
 
 const CLIPS_PAGE_SIZE = 24;
@@ -623,6 +623,7 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
     liveCaptionOverlay.hidden = true;
 
     let clipCaptionEvents: CaptionEventItem[] = [];
+    let clipCaptionMeta: { fontFamily: string; rtl: boolean; cjk: boolean } | null = null;
     let eventsLoadedForLang: string | null = null;
 
     const getStyleSnapshot = (s: AppStoreState): { enabled: boolean; style: CaptionStyle; lang: string } => {
@@ -659,8 +660,10 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
         return;
       }
       liveCaptionOverlay.dataset.position = style.position || 'bottom';
-      const isRtl = lang === 'ar' || lang === 'ur';
-      const isCjk = lang === 'ja' || lang === 'zh' || lang === 'zh-tw' || lang === 'zh-cn';
+      const isRtl = clipCaptionMeta?.rtl ?? (lang === 'ar' || lang === 'ur');
+      const isCjk = clipCaptionMeta?.cjk ?? (lang === 'ja' || lang === 'zh' || lang === 'zh-tw' || lang === 'zh-cn');
+      const fontFamily = style.font || clipCaptionMeta?.fontFamily || 'Noto Sans';
+      liveCaptionOverlay.style.fontFamily = `'${fontFamily}', 'Noto Sans', sans-serif`;
       liveCaptionOverlay.dir = isRtl ? 'rtl' : 'ltr';
       const t = videoEl.currentTime;
       const ev = clipCaptionEvents.find((item) => t >= item.start && t <= item.end);
@@ -690,7 +693,12 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
       }
       const memCached = !forceReload ? clipCaptionEventsCache.get(cacheKey) : undefined;
       if (memCached) {
-        clipCaptionEvents = memCached;
+        clipCaptionEvents = memCached.events;
+        clipCaptionMeta = {
+          fontFamily: memCached.font_family || 'Noto Sans',
+          rtl: Boolean(memCached.rtl),
+          cjk: Boolean(memCached.cjk),
+        };
         eventsLoadedForLang = lang;
         renderLiveCaptionFrame(s);
         return;
@@ -706,8 +714,13 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
           style,
         });
         clipCaptionEvents = res.events;
+        clipCaptionMeta = {
+          fontFamily: res.font_family || 'Noto Sans',
+          rtl: Boolean(res.rtl),
+          cjk: Boolean(res.cjk),
+        };
         eventsLoadedForLang = lang;
-        clipCaptionEventsCache.set(cacheKey, res.events);
+        clipCaptionEventsCache.set(cacheKey, res);
         renderLiveCaptionFrame(store.getState());
       } catch {
         // Ignore transient caption event fetch errors

@@ -18,6 +18,16 @@ function copyStatic() {
   fs.cpSync('src/renderer/index.html', 'dist/renderer/index.html');
   fs.cpSync('src/renderer/styles', 'dist/renderer/styles', { recursive: true });
   fs.cpSync('assets', 'dist/renderer/assets', { recursive: true });
+  const rootFontsDir = path.resolve('..', 'assets', 'fonts');
+  const distFontsDir = path.join('dist', 'renderer', 'assets', 'fonts');
+  if (fs.existsSync(rootFontsDir)) {
+    fs.mkdirSync(distFontsDir, { recursive: true });
+    for (const entry of fs.readdirSync(rootFontsDir)) {
+      if (entry.endsWith('.ttf') || entry.endsWith('.otf')) {
+        fs.copyFileSync(path.join(rootFontsDir, entry), path.join(distFontsDir, entry));
+      }
+    }
+  }
   const generatedIcon = path.resolve('..', 'packaging', 'icons', 'icon-512.png');
   const destIcon = path.join('dist', 'renderer', 'assets', 'brand', 'app-icon.png');
   if (fs.existsSync(generatedIcon)) {
