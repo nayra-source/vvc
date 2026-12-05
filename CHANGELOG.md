@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+### Changed
+- **Single-Language Captions & Streamlined Export Controls:** Removed post-analysis caption language switching (`captions.retranscribe`), `build_multilang_translations()`, and the `"Customize captions"` modal (`CaptionModal`). Caption language is selected on the **Creating** tab before analysis, and the **Export** tab now provides inline **Position** (Bottom / Middle / Top), **Text** color, and **Highlight** color controls that update live previews without interrupting playback.
+- **Cache Compatibility:** Removed `cache/analysis/translations/` read/write logic and `AnalysisResult.translations` while keeping `PIPELINE_VERSION = 4`. Existing v4 caches continue loading cleanly, and any orphaned `cache/analysis/translations/` files from older versions are harmless and removed by **Clear Cache**.
+
 ## [1.3.1] — 2026-12-03
 ### Breaking Changes & Upgrading
 - **Analysis Cache Format (`PIPELINE_VERSION` 1 → 2):** Analysis caches from older versions are automatically invalidated and purged on next save to support updated visual/audio feature extraction. Previously analyzed videos show *"Re-analyzing (app updated)..."* on first re-run.

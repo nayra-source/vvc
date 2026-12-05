@@ -46,7 +46,7 @@ Everything runs **100% locally**. Your videos are never uploaded anywhere, and t
 | **GPU (Optional)** | Not required — runs 100% on CPU | Apple Silicon Metal or NVIDIA/AMD GPU (hardware video encoding + faster optional Ollama) |
 
 - **Internet & First-Time Setup:** Internet is required once on first launch only if any speech/vision model (~140–500 MB) needs to be downloaded, and whenever using **Paste link** downloads (`yt-dlp`). Local video analysis and exporting work **100% offline** afterward.
-- **Optional Local AI:** [Ollama](#local-ai-setup-ollama--qwen-25) with `qwen2.5:3b` enables offline AI viral-hook scoring and local multi-language caption translation.
+- **Optional Local AI:** [Ollama](#local-ai-setup-ollama--qwen-25) with `qwen2.5:3b` enables offline AI viral-hook scoring and local single-language caption translation.
 
 ---
 
@@ -58,8 +58,8 @@ Everything runs **100% locally**. Your videos are never uploaded anywhere, and t
 3. **First-Run Auto-Setup:** VVC checks for FFmpeg, Deno, YuNet, Light-ASD, and Whisper `base` in your per-user app-data folder (`~/Library/Application Support/ViralVideoClipper`). Any missing component is downloaded automatically once with live MB/percentage progress; once finished, click **Close** on the completion card to continue. Subsequent runs work offline.
 4. **Create Clips (3 Steps):**
    - **Step 1 — Add video:** Drag & drop a video file (`Cmd+O`), pick a recent video, or paste a public URL (`Cmd+Shift+D`). Link downloads preserve the creator's original audio track (avoiding auto-dubbed tracks), show live progress, and let you launch **Create Viral Clips** directly.
-   - **Step 2 — Creating:** Preview caption styles and language, check the live **Ollama** status banner, and click **Create Clips**. VVC transcribes speech, tracks speakers, pre-generates multi-language captions, and ranks moments.
-   - **Step 3 — Export:** Play any clip inline inside its card (`Space` toggles play/pause), switch the **Caption language** dropdown for instant zero-reload caption & hook updates, adjust **Trim**, click **Customize captions** for colors/position, **Delete** (+ **Undo**) unwanted clips, and click **Export N clips** (with burned-in `.ass` subtitles in your chosen language).
+   - **Step 2 — Creating:** Preview caption styles and pick your caption language, check the live **Ollama** status banner, and click **Create Clips**. VVC transcribes speech in that single language (or translates into it if needed), tracks speakers, and ranks moments.
+   - **Step 3 — Export:** Play any clip inline inside its card (`Space` toggles play/pause), adjust **Trim**, fine-tune caption **Position** (Top / Middle / Bottom) and **Colors** (Text / Highlight) inline, **Delete** (+ **Undo**) unwanted clips, and click **Export N clips** (with burned-in `.ass` subtitles).
 5. **Storage Locations:**
    - **Exports:** `~/Movies/Viral Clips` (or the folder you pick)
    - **App Data & Models:** `~/Library/Application Support/ViralVideoClipper/`
@@ -97,7 +97,7 @@ Everything runs **100% locally**. Your videos are never uploaded anywhere, and t
 
 ## Local AI Setup (Ollama + Qwen 2.5)
 
-VVC works out of the box without Ollama using fast local heuristic scoring and automatic translation fallback. Installing **Ollama** with **Qwen 2.5 (`qwen2.5:3b`)** enables **100% offline local LLM hook scoring** and **local multi-language caption translation**.
+VVC works out of the box without Ollama using fast local heuristic scoring and automatic NLLB translation fallback. Installing **Ollama** with **Qwen 2.5 (`qwen2.5:3b`)** enables **100% offline local LLM hook scoring** and **local caption translation**.
 
 VVC automatically checks `http://localhost:11434` and displays a live **Ollama is connected** / **Ollama is not connected** status banner on the **Creating** screen.
 
@@ -155,7 +155,7 @@ curl http://localhost:11434/api/tags
 
 ## Upgrading & Breaking Changes (v1.3.1)
 
-- **`PIPELINE_VERSION` 4:** Analysis caches from older versions are automatically invalidated on next save so videos are re-analyzed with pre-generated multi-language captions.
+- **`PIPELINE_VERSION` 4:** Analysis caches from `PIPELINE_VERSION` 4 (including older v4 caches with an extra `translations` field) continue loading cleanly; caches from older pipeline versions (< 4) are automatically invalidated on next save. Use **Clear Cache** on the **Add video** screen to wipe any orphaned `cache/analysis/translations/` files from earlier releases.
 - **`ExportSettings.speaker_focus` (`bool = True`):** Smart Speaker Focus (Light-ASD active-speaker reframing) is enabled by default and can be toggled anytime on the Export screen.
 - **Quit Confirmation & Clean Shutdown:** Closing the window or pressing `Cmd+Q` / `Ctrl+Q` prompts a native confirmation dialog so active downloads, analyses, or exports are never cancelled accidentally.
 - **Legacy Tk GUI Removed from Dependencies:** `customtkinter` is omitted from `requirements.txt` and `pyproject.toml`; the Electron + TypeScript UI is the sole supported desktop frontend.

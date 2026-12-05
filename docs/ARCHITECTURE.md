@@ -18,7 +18,7 @@ models
                           ├── analysis (audio, visual, text, candidates, scoring)
                           ├── media (probe, reframe, active_speaker, light_asd, captions, preview, export)
                           ├── download (models, formats, errors, info, plan, convert, engine, engine_mgmt)
-                          └── core.workers / cache (PIPELINE_VERSION = 2)
+                          └── core.workers / cache (PIPELINE_VERSION = 4)
                                 └── bridge (JSON-RPC 2.0 sidecar)
                                       └── Electron main -> preload -> renderer (3-step UI)
 ```

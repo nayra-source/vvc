@@ -189,7 +189,7 @@ Imports: `vvc.models` only.
 
 ```python
 APP_NAME: str = "Viral Video Clipper"
-PIPELINE_VERSION: int = 1
+PIPELINE_VERSION: int = 4
 VIDEO_EXTS: set[str]
 WHISPER_MODELS: tuple[str, ...]
 WEIGHT_TEXT: float = 0.40

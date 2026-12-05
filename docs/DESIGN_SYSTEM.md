@@ -8,6 +8,6 @@
 
 **Layout (3-step studio):** custom titlebar (drag region · brand emblem + stepper `1 Add video` → `2 Creating` → `3 Export` · window controls) → single focused workspace (`sourceScreen`, `analyzeScreen`, `exportScreen`) → bottom export bar / toast notifications.
 
-**Components (typed DOM factories with hover/active/focus/disabled/loading + ARIA + keyboard):** Button(sm/ghost/export), Card, Checkbox, Modal, ConfirmModal, ConflictModal, TrimModal, CaptionModal, Toast, ProgressBar, ProgressRing, Stepper, AppHeader, Badge, InlineClipPlayer.
+**Components (typed DOM factories with hover/active/focus/disabled/loading + ARIA + keyboard):** Button(sm/ghost/export), Card, Checkbox, Modal, ConfirmModal, ConflictModal, TrimModal, Toast, ProgressBar, ProgressRing, Stepper, AppHeader, Badge, InlineClipPlayer.
 
 **Shortcuts (bare keys disabled while a text field has focus):** ⌘/Ctrl+1–3 steps · Space play/pause focused clip card · ⌘/Ctrl+O open video · ⌘/Ctrl+Shift+D paste link · Esc dismiss/cancel.
