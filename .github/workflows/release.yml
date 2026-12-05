@@ -9,13 +9,18 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: macos-14
             platform: macos-arm64
             target_flag: --mac
             bridge_slug: macos-arm64
@@ -61,26 +66,24 @@ jobs:
           "$VENV_PY" tools/fetch_jsruntime.py
           "$VENV_PY" tools/fetch_model.py --model base --asd
 
+      - name: Fetch standalone arm64 Python (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          "$VENV_PY" tools/fetch_python.py
+
       - name: Freeze Python bridge (vvc-bridge)
         shell: bash
         env:
           PYTHONPATH: ${{ github.workspace }}
         run: |
-          "$VENV_PY" tools/freeze_bridge.py
-
-      - name: Run clean-environment smoke test on frozen bridge
-        shell: bash
-        env:
-          PYTHONPATH: ${{ github.workspace }}
-        run: |
-          BRIDGE_BIN="build/bridge/${{ matrix.bridge_slug }}/vvc-bridge/${{ matrix.bridge_exe }}"
-          FF_BIN="build/ffmpeg/${{ matrix.bridge_slug }}/ffmpeg"
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            FF_BIN="build/ffmpeg/${{ matrix.bridge_slug }}/ffmpeg.exe"
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            "$VENV_PY" tools/freeze_bridge.py
+          else
+            "$VENV_PY" tools/freeze_bridge.py --python "$VENV_PY"
           fi
-          "$VENV_PY" -u tools/smoke_clean.py --bridge-bin "$BRIDGE_BIN" --ffmpeg "$FF_BIN" 2>&1 | tee smoke-clean-${{ matrix.platform }}.log
 
-      - name: Build Electron app & installer
+      - name: Build Electron app & installer (unsigned)
         working-directory: app
         env:
           VVC_SIGN_MODE: never
@@ -88,6 +91,80 @@ jobs:
           npm run typecheck
           npm run build
           npx electron-builder ${{ matrix.target_flag }} --publish never
+
+      - name: Verify packaged bridge (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          "$VENV_PY" tools/verify_packaged_bridge.py app/release/mac-arm64/vvc.app \
+            --check-codesign --check-quarantine --negative-test
+
+      - name: Verify packaged bridge & VC++ runtime DLLs (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          "$VENV_PY" tools/verify_packaged_bridge.py app/release/win-unpacked --negative-test
+          "$VENV_PY" -m pip install pefile
+          "$VENV_PY" -c '
+          import pathlib, pefile
+          bridge_root = pathlib.Path("app/release/win-unpacked/resources/vvc-bridge")
+          internal = bridge_root / "_internal"
+          targets = [bridge_root / "vvc-bridge.exe"]
+          for pat in ("cv2/*.pyd", "onnxruntime/capi/*.pyd", "onnxruntime/capi/*.dll", "ctranslate2/*.pyd", "ctranslate2/*.dll", "torch/lib/*.dll"):
+              targets.extend(sorted(internal.glob(pat))[:3])
+          all_deps = set()
+          for t in targets:
+              if not t.is_file():
+                  continue
+              pe = pefile.PE(str(t), fast_load=True)
+              pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]])
+              deps = sorted({imp.dll.decode("ascii", "replace").lower() for imp in getattr(pe, "DIRECTORY_ENTRY_IMPORT", [])})
+              all_deps.update(deps)
+              print(f"{t.relative_to(bridge_root)}: {deps}")
+          bundled = {p.name.lower() for p in internal.rglob("*.dll")}
+          needed_vc = sorted(d for d in all_deps if d.startswith(("vcruntime140", "msvcp140")))
+          missing_vc = [d for d in needed_vc if d not in bundled]
+          print("Required VC++ DLLs:", needed_vc)
+          print("Missing from _internal:", missing_vc)
+          if missing_vc:
+              raise SystemExit(f"Missing VC++ runtime DLLs in packaged _internal: {missing_vc}")
+          '
+
+      - name: Verify packaged bridge, glibc <= 2.35, and bare Ubuntu 22.04 container (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          APPIMAGE=$(ls app/release/*.AppImage | head -n 1)
+          chmod +x "$APPIMAGE"
+          "$VENV_PY" tools/verify_packaged_bridge.py "$APPIMAGE" --negative-test
+
+          TMP_EX=$(mktemp -d)
+          (cd "$TMP_EX" && "$OLDPWD/$APPIMAGE" --appimage-extract >/dev/null)
+          BRIDGE_DIR="$TMP_EX/squashfs-root/resources/vvc-bridge"
+
+          python3 -c '
+          import pathlib, re, subprocess
+          root = pathlib.Path("'"$BRIDGE_DIR"'")
+          bins = [root / "vvc-bridge"] + list((root / "_internal").rglob("*.so*"))
+          max_ver = (0, 0)
+          max_file = ""
+          for b in bins:
+              if not b.is_file() or b.is_symlink():
+                  continue
+              out = subprocess.check_output(["objdump", "-T", str(b)], text=True, errors="replace", stderr=subprocess.DEVNULL)
+              for m in re.finditer(r"GLIBC_(\d+)\.(\d+)", out):
+                  ver = (int(m.group(1)), int(m.group(2)))
+                  if ver > max_ver:
+                      max_ver = ver
+                      max_file = str(b.relative_to(root))
+          print(f"Max required GLIBC: {max_ver[0]}.{max_ver[1]} ({max_file})")
+          if max_ver > (2, 35):
+              raise SystemExit(f"Required GLIBC {max_ver[0]}.{max_ver[1]} exceeds 2.35")
+          '
+
+          docker run --rm -v "$BRIDGE_DIR:/opt/vvc-bridge:ro" ubuntu:22.04 \
+            env -i PATH=/usr/bin:/bin HOME=/tmp/vvc-home /opt/vvc-bridge/vvc-bridge --self-test
+          rm -rf "$TMP_EX"
 
       - name: Audit packaged bundle
         shell: bash
@@ -107,23 +184,130 @@ jobs:
             app/release/*.AppImage
           if-no-files-found: error
 
-      - name: Upload smoke-clean log
-        if: always()
-        uses: actions/upload-artifact@v4
+  verify-assets:
+    timeout-minutes: 25
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-vvc
         with:
-          name: release-smoke-log-${{ matrix.platform }}
-          path: smoke-clean-${{ matrix.platform }}.log
-          if-no-files-found: ignore
+          install-pyinstaller: "false"
+
+      - name: Verify pinned asset URLs, SHA-256s, and Whisper model download
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          "$VENV_PY" -c '
+          import hashlib, json, os, pathlib, requests
+          from vvc.core.assets import _DENO_ARCHIVES, _FFMPEG_ARCHIVES, LIGHT_ASD_SPEC, YUNET_SPEC
+
+          def fetch_sha256(url: str) -> tuple[int, str]:
+              h = hashlib.sha256()
+              size = 0
+              with requests.get(url, stream=True, timeout=(15, 120), headers={"User-Agent": "VVC-CI-Verify/1.0"}) as r:
+                  r.raise_for_status()
+                  for chunk in r.iter_content(65536):
+                      if chunk:
+                          h.update(chunk)
+                          size += len(chunk)
+              return size, h.hexdigest().lower()
+
+          seen = {}
+          for target, spec in _FFMPEG_ARCHIVES.items():
+              for kind in ("ffmpeg", "ffprobe"):
+                  url = spec[f"{kind}_url"]
+                  exp = spec[f"{kind}_sha256"].lower()
+                  if url not in seen:
+                      seen[url] = fetch_sha256(url)
+                  sz, act = seen[url]
+                  assert act == exp, f"SHA mismatch for {target} {kind} ({url}): {act} != {exp}"
+                  print(f"[OK] ffmpeg/{target}/{kind}: {sz} bytes sha256={act}")
+
+          for target, spec in _DENO_ARCHIVES.items():
+              url = spec["url"]
+              exp = spec["sha256"].lower()
+              sz, act = fetch_sha256(url)
+              assert act == exp, f"SHA mismatch for deno/{target} ({url}): {act} != {exp}"
+              print(f"[OK] deno/{target}: {sz} bytes sha256={act}")
+
+          py_manifest = json.loads(pathlib.Path("packaging/python-manifest.json").read_text())
+          for target, spec in py_manifest["targets"].items():
+              sz, act = fetch_sha256(spec["url"])
+              assert act == spec["sha256"].lower(), f"SHA mismatch for python/{target}"
+              print(f"[OK] python/{target}: {sz} bytes sha256={act}")
+
+          summary_lines = ["### Unpinned Model Asset Hashes", ""]
+          for spec in (YUNET_SPEC, LIGHT_ASD_SPEC):
+              ok = False
+              for url in spec.urls:
+                  try:
+                      sz, act = fetch_sha256(url)
+                      assert sz >= spec.min_bytes
+                      print(f"[OK] {spec.name} ({url}): {sz} bytes sha256={act}")
+                      summary_lines.append(f"- `{spec.name}` (`{url}`): `{act}` ({sz} bytes)")
+                      ok = True
+                      break
+                  except Exception as exc:
+                      print(f"[WARN] {spec.name} mirror failed ({url}): {exc}")
+              if not ok:
+                  raise SystemExit(f"All mirrors failed for {spec.name}")
+
+          if "GITHUB_STEP_SUMMARY" in os.environ:
+              with pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as fh:
+                  fh.write("\n".join(summary_lines) + "\n")
+          '
+          "$VENV_PY" tools/fetch_model.py --model base --asd
+
+  launch-smoke:
+    needs: [build]
+    continue-on-error: true
+    timeout-minutes: 20
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download Linux AppImage artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: vvc-linux-x64
+          path: dist
+
+      - name: Launch packaged Electron app headlessly and verify bridge-sidecar.log
+        run: |
+          sudo apt-get update && sudo apt-get install -y xvfb libgtk-3-0 libnss3 libasound2
+          APPIMAGE=$(ls dist/*.AppImage | head -n 1)
+          chmod +x "$APPIMAGE"
+          "$APPIMAGE" --appimage-extract >/dev/null
+          xvfb-run --auto-servernum ./squashfs-root/vvc --no-sandbox &
+          APP_PID=$!
+          for _ in $(seq 1 30); do
+            LOG_FILE=$(find "$HOME/.config" "$HOME/.local" -name "bridge-sidecar.log" 2>/dev/null | head -n 1 || true)
+            if [ -n "$LOG_FILE" ] && grep -q "packaged=true" "$LOG_FILE"; then
+              break
+            fi
+            sleep 1
+          done
+          kill "$APP_PID" 2>/dev/null || true
+          LOG_FILE=$(find "$HOME/.config" "$HOME/.local" -name "bridge-sidecar.log" 2>/dev/null | head -n 1 || true)
+          test -n "$LOG_FILE"
+          cat "$LOG_FILE"
+          grep -q "packaged=true" "$LOG_FILE"
+          grep -q "exists=true executable=true" "$LOG_FILE"
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build]
+    needs: [build, verify-assets]
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     permissions:
       contents: write
 
     steps:
       - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-vvc
+        with:
+          install-pyinstaller: "false"
 
       - uses: actions/download-artifact@v4
         with:
@@ -151,12 +335,14 @@ jobs:
           print(notes)
           ' "$VER"
 
-      - name: Publish GitHub Release
+      - name: Create draft GitHub Release & publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
           gh release create "$TAG" \
+            --draft \
             --title "Viral Video Clipper $TAG" \
             --notes-file release_notes.md \
             dist/*
+          gh release edit "$TAG" --draft=false
