@@ -49,18 +49,24 @@ def _is_test_asset(dst: str) -> bool:
 
 
 _pkgs = [
+    "numpy",
+    "scipy",
+    "cv2",
+    "PIL",
+    "torch",
     "faster_whisper",
     "ctranslate2",
     "tokenizers",
     "onnxruntime",
     "av",
-    "cv2",
-    "scipy",
-    "torch",
+    "huggingface_hub",
+    "requests",
+    "urllib3",
+    "certifi",
+    "platformdirs",
     "vaderSentiment",
     "yt_dlp",
     "yt_dlp_ejs",
-    "certifi",
 ]
 if sys.platform == "darwin":
     _pkgs.append("mlx_whisper")
@@ -130,7 +136,9 @@ a.pure = [x for x in a.pure if ".tests." not in x[0] and not x[0].endswith(".tes
 a.datas = [
     x
     for x in a.datas
-    if not _is_test_asset(x[0]) and "__pycache__" not in x[0].replace("\\", "/")
+    if not _is_test_asset(x[0])
+    and "__pycache__" not in x[0].replace("\\", "/")
+    and "_tkinter_finder" not in x[0].replace("\\", "/")
 ]
 
 pyz = PYZ(a.pure)

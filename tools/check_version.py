@@ -16,19 +16,28 @@ def read_versions() -> dict[str, str]:
     lock = json.loads((ROOT / "app" / "package-lock.json").read_text(encoding="utf-8"))
     pyproject_text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     init_text = (ROOT / "vvc" / "__init__.py").read_text(encoding="utf-8")
+    assets_text = (ROOT / "vvc" / "core" / "assets.py").read_text(encoding="utf-8")
 
     m_py = re.search(r'^version\s*=\s*"([^"]+)"', pyproject_text, re.MULTILINE)
     m_init = re.search(r'^__version__\s*=\s*"([^"]+)"', init_text, re.MULTILINE)
     if not m_py or not m_init:
         raise SystemExit("Could not parse version from pyproject.toml or vvc/__init__.py")
 
-    return {
+    versions = {
         "app/package.json": str(pkg["version"]),
         "app/package-lock.json": str(lock["version"]),
         "app/package-lock.json[packages.'']": str(lock["packages"][""]["version"]),
         "pyproject.toml": m_py.group(1),
         "vvc/__init__.py": m_init.group(1),
     }
+
+    m_ua_lit = re.search(r'"User-Agent":\s*"ViralVideoClipper/([0-9][^"]*)"', assets_text)
+    if m_ua_lit:
+        versions["vvc/core/assets.py[User-Agent]"] = m_ua_lit.group(1)
+    elif 'f"ViralVideoClipper/{VVC_VERSION}"' not in assets_text:
+        raise SystemExit("vvc/core/assets.py User-Agent must use VVC_VERSION or match repo version")
+
+    return versions
 
 
 def main() -> int:

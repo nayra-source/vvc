@@ -26,6 +26,7 @@ from typing import Any
 
 import requests
 
+from vvc import __version__ as VVC_VERSION
 from vvc.core.events import CancelToken
 from vvc.models import VVCError
 from vvc.platform_utils import AppDirs, assets_dir, bundled_models_dir, free_disk_bytes, resolve_tool
@@ -207,7 +208,7 @@ def download_file(
                 cancel.raise_if_cancelled()
 
             existing = part.stat().st_size if part.is_file() else 0
-            headers = {"User-Agent": "ViralVideoClipper/1.3.1"}
+            headers = {"User-Agent": f"ViralVideoClipper/{VVC_VERSION}"}
             if existing > 0:
                 headers["Range"] = f"bytes={existing}-"
 

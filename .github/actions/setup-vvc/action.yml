@@ -43,7 +43,7 @@ runs:
         fi
         "$VENV_PY" -m pip install -r requirements.txt
         if [ "${{ inputs.install-pyinstaller }}" = "true" ]; then
-          "$VENV_PY" -m pip install pyinstaller
+          "$VENV_PY" -m pip install "pyinstaller==6.22.3"
         fi
         "$VENV_PY" -m pip check
 

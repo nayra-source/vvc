@@ -172,6 +172,7 @@ def main() -> int:
         version = _preflight()
 
     timed("preflight", step_preflight)
+    timed("check_version", lambda: _run("check_version", [sys.executable, str(ROOT / "tools" / "check_version.py")]))
     timed("icons", lambda: _run("icons", ["node", str(ROOT / "tools" / "make_icons.ts")]))
     timed("fetch_ffmpeg", lambda: _run("fetch_ffmpeg", [sys.executable, str(ROOT / "tools" / "fetch_ffmpeg.py")]))
     timed("fetch_jsruntime", lambda: _run("fetch_jsruntime", [sys.executable, str(ROOT / "tools" / "fetch_jsruntime.py")]))
