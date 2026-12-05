@@ -156,3 +156,146 @@ test('packaged mode testPython runs bundled vvc-bridge --self-test', () => {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+function withFakePackagedBridge(scriptBody, fn) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vvc-cold-'));
+  const resourcesPath = path.join(root, 'resources');
+  const bridgeDir = path.join(resourcesPath, 'vvc-bridge');
+  const logsDir = path.join(root, 'logs');
+  const userDataDir = path.join(root, 'userData');
+  fs.mkdirSync(bridgeDir, { recursive: true });
+  fs.mkdirSync(logsDir, { recursive: true });
+  fs.mkdirSync(userDataDir, { recursive: true });
+
+  const exePath = path.join(bridgeDir, 'vvc-bridge');
+  fs.writeFileSync(exePath, `#!${process.execPath}\n${scriptBody}\n`, { mode: 0o755 });
+
+  const { BridgeProcess, cleanup } = loadBridgeProcessWithMockElectron({
+    isPackaged: true,
+    resourcesPath,
+    logsDir,
+    userDataDir,
+  });
+
+  return Promise.resolve()
+    .then(() => fn(BridgeProcess))
+    .finally(() => {
+      cleanup();
+      fs.rmSync(root, { recursive: true, force: true });
+    });
+}
+
+test('packaged cold start: slow bridge shows verification notice and succeeds without respawn', async () => {
+  if (process.platform === 'win32') return;
+  const prevInit = process.env.VVC_BRIDGE_INIT_TIMEOUT_MS;
+  const prevNotice = process.env.VVC_BRIDGE_COLD_START_NOTICE_MS;
+  process.env.VVC_BRIDGE_INIT_TIMEOUT_MS = '2000';
+  process.env.VVC_BRIDGE_COLD_START_NOTICE_MS = '50';
+
+  const script = `
+    process.stdin.setEncoding('utf8');
+    let buf = '';
+    process.stdin.on('data', (chunk) => {
+      buf += chunk;
+      const idx = buf.indexOf('\\n');
+      if (idx !== -1) {
+        const req = JSON.parse(buf.slice(0, idx));
+        setTimeout(() => {
+          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { vvc_version: '1.3.1' } }) + '\\n');
+        }, 250);
+      }
+    });
+  `;
+
+  try {
+    await withFakePackagedBridge(script, async (BridgeProcess) => {
+      const statuses = [];
+      let readyGen = 0;
+      const bp = new BridgeProcess({
+        onStatus: (s) => statuses.push(s),
+        onNotification: () => {},
+        onReady: (g) => { readyGen = g; },
+      });
+      bp.start();
+      assert.equal(readyGen, 1);
+      const res = await bp.callInit(1, '1.3.1');
+      bp.markReady(1);
+      assert.equal(res.vvc_version, '1.3.1');
+      assert.equal(bp.getGeneration(), 1);
+      assert.equal(bp.getStatus().state, 'running');
+      assert.ok(
+        statuses.some((s) => s.state === 'handshaking' && (s.hint ?? '').includes('First launch: your system is verifying the app')),
+        'Expected cold-start verification notice',
+      );
+      await bp.shutdown();
+    });
+  } finally {
+    if (prevInit === undefined) delete process.env.VVC_BRIDGE_INIT_TIMEOUT_MS;
+    else process.env.VVC_BRIDGE_INIT_TIMEOUT_MS = prevInit;
+    if (prevNotice === undefined) delete process.env.VVC_BRIDGE_COLD_START_NOTICE_MS;
+    else process.env.VVC_BRIDGE_COLD_START_NOTICE_MS = prevNotice;
+  }
+});
+
+test('packaged cold start: early exit fails fast instead of waiting for long timeout', async () => {
+  if (process.platform === 'win32') return;
+  const prevInit = process.env.VVC_BRIDGE_INIT_TIMEOUT_MS;
+  process.env.VVC_BRIDGE_INIT_TIMEOUT_MS = '10000';
+
+  const script = `
+    process.stderr.write('ImportError: simulated crash\\n');
+    process.exit(1);
+  `;
+
+  try {
+    await withFakePackagedBridge(script, async (BridgeProcess) => {
+      const bp = new BridgeProcess({
+        onStatus: () => {},
+        onNotification: () => {},
+        onReady: () => {},
+      });
+      const t0 = Date.now();
+      bp.start();
+      await assert.rejects(() => bp.callInit(1, '1.3.1'));
+      assert.ok(Date.now() - t0 < 2000, 'Early exit should fail fast (< 2s)');
+      await bp.shutdown();
+    });
+  } finally {
+    if (prevInit === undefined) delete process.env.VVC_BRIDGE_INIT_TIMEOUT_MS;
+    else process.env.VVC_BRIDGE_INIT_TIMEOUT_MS = prevInit;
+  }
+});
+
+test('packaged cold start: hung bridge fails after timeout with reinstall + log path hint', async () => {
+  if (process.platform === 'win32') return;
+  const prevInit = process.env.VVC_BRIDGE_INIT_TIMEOUT_MS;
+  const prevNotice = process.env.VVC_BRIDGE_COLD_START_NOTICE_MS;
+  process.env.VVC_BRIDGE_INIT_TIMEOUT_MS = '250';
+  process.env.VVC_BRIDGE_COLD_START_NOTICE_MS = '50';
+
+  const script = `
+    setInterval(() => {}, 1000);
+  `;
+
+  try {
+    await withFakePackagedBridge(script, async (BridgeProcess) => {
+      const bp = new BridgeProcess({
+        onStatus: () => {},
+        onNotification: () => {},
+        onReady: () => {},
+      });
+      bp.start();
+      await assert.rejects(() => bp.callInit(1, '1.3.1'), /RPC timeout calling app\.init/);
+      const st = bp.getStatus();
+      assert.equal(st.state, 'failed');
+      assert.match(st.hint ?? '', /Reinstall Viral Video Clipper/);
+      assert.match(st.hint ?? '', /bridge-sidecar\.log/);
+      await bp.shutdown();
+    });
+  } finally {
+    if (prevInit === undefined) delete process.env.VVC_BRIDGE_INIT_TIMEOUT_MS;
+    else process.env.VVC_BRIDGE_INIT_TIMEOUT_MS = prevInit;
+    if (prevNotice === undefined) delete process.env.VVC_BRIDGE_COLD_START_NOTICE_MS;
+    else process.env.VVC_BRIDGE_COLD_START_NOTICE_MS = prevNotice;
+  }
+});

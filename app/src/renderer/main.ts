@@ -97,7 +97,19 @@ async function bootstrap(): Promise<void> {
   mainHost.className = 'app-main';
   mainHost.id = 'app-main';
 
-  root.replaceChildren(header.el, mainHost);
+  const coldStartBanner = document.createElement('div');
+  coldStartBanner.id = 'vvc-cold-start-banner';
+  coldStartBanner.className = 'vvc-cold-start-banner';
+  coldStartBanner.setAttribute('role', 'status');
+  coldStartBanner.setAttribute('aria-live', 'polite');
+  coldStartBanner.hidden = true;
+  const coldStartText = document.createElement('div');
+  coldStartText.className = 'vvc-cold-start-banner__text';
+  const coldStartBar = document.createElement('div');
+  coldStartBar.className = 'vvc-cold-start-banner__bar';
+  coldStartBanner.append(coldStartText, coldStartBar);
+
+  root.replaceChildren(header.el, mainHost, coldStartBanner);
 
   let lastWorkspace: WorkspaceId | null = null;
   let lastVideoPath: string | null = null;
@@ -366,6 +378,15 @@ async function bootstrap(): Promise<void> {
     handleShortcutAction(action);
   });
 
+  const syncColdStartBanner = (status: { state: string; hint?: string | null }): void => {
+    if (status.state === 'handshaking' && status.hint) {
+      coldStartText.textContent = status.hint;
+      coldStartBanner.hidden = false;
+    } else {
+      coldStartBanner.hidden = true;
+    }
+  };
+
   api.onBridgeStatus((raw) => {
     if (isBridgeStatus(raw)) {
       const prevTask = store.getState().activeTask;
@@ -374,6 +395,7 @@ async function bootstrap(): Promise<void> {
         toasts.show('Background engine restarted — please try again', 'warn');
       }
       store.setBridgeStatus(raw);
+      syncColdStartBanner(raw);
     }
   });
 
@@ -609,6 +631,7 @@ async function bootstrap(): Promise<void> {
   try {
     const initialStatus = await client.getBridgeStatus();
     store.setBridgeStatus(initialStatus);
+    syncColdStartBanner(initialStatus);
     if (initialStatus.state === 'running' && !store.getState().hardware) {
       const initRes = await client.init();
       store.applyInit(initRes);

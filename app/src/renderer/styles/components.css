@@ -594,3 +594,52 @@
 .vvc-toast--warn .vvc-toast__dot {
   background-color: var(--warn);
 }
+
+.vvc-cold-start-banner {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 900;
+  width: min(460px, calc(100vw - 32px));
+  padding: 12px 16px;
+  border-radius: 10px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vvc-cold-start-banner__text {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.vvc-cold-start-banner__bar {
+  position: relative;
+  height: 4px;
+  border-radius: 999px;
+  background-color: var(--bg-inset);
+  overflow: hidden;
+}
+
+.vvc-cold-start-banner__bar::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 38%;
+  border-radius: 999px;
+  background-color: var(--accent);
+  animation: vvc-indeterminate 1.4s ease-in-out infinite;
+}
+
+@keyframes vvc-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}

@@ -114,23 +114,24 @@ async function runBridgeInit(gen: number): Promise<void> {
     return;
   }
   try {
-    const result = await bridge.call('app.init', {
-      client_version: app.getVersion(),
-      protocol_version: 1,
-    });
+    const result = await bridge.callInit(gen, app.getVersion());
     bridge.markReady(gen);
     sendToRenderer('vvc:init-data', result);
   } catch (err) {
     if (bridge.getGeneration() !== gen) return;
     const msg = err instanceof Error ? err.message : String(err);
     console.error('[vvc-bridge] app.init failed:', msg);
-    sendToRenderer('vvc:bridge-status', {
-      state: 'failed',
-      pid: null,
-      error: msg,
-      hint: 'Open Settings & System Setup to inspect Python configuration.',
-      reconnectAttempt: 0,
-    } satisfies BridgeStatus);
+    if (bridge.getStatus().state !== 'failed') {
+      sendToRenderer('vvc:bridge-status', {
+        state: 'failed',
+        pid: null,
+        error: msg,
+        hint: app.isPackaged
+          ? bridge.getPackagedReinstallHint()
+          : 'Open Settings & System Setup to inspect Python configuration.',
+        reconnectAttempt: 0,
+      } satisfies BridgeStatus);
+    }
   }
 }
 

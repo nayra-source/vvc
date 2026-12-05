@@ -80,6 +80,8 @@ export class BridgeProcess {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
   private failureTimestamps: number[] = [];
+  private hasCompletedInit = false;
+  private coldStartNoticeTimer: ReturnType<typeof setTimeout> | null = null;
   private status: BridgeStatus = { state: 'starting', pid: null, error: null, hint: null, reconnectAttempt: 0 };
   private stderrTail: string[] = [];
 
@@ -612,8 +614,80 @@ export class BridgeProcess {
     }
   }
 
+  public getPackagedReinstallHint(): string {
+    return this.packagedReinstallHint();
+  }
+
+  private clearColdStartNoticeTimer(): void {
+    if (this.coldStartNoticeTimer) {
+      clearTimeout(this.coldStartNoticeTimer);
+      this.coldStartNoticeTimer = null;
+    }
+  }
+
+  private getInitTimeoutMs(): number {
+    const raw = process.env.VVC_BRIDGE_INIT_TIMEOUT_MS?.trim();
+    if (raw) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+    if (app.isPackaged && !this.hasCompletedInit) {
+      return 240_000;
+    }
+    return 30_000;
+  }
+
+  private getColdStartNoticeMs(): number {
+    const raw = process.env.VVC_BRIDGE_COLD_START_NOTICE_MS?.trim();
+    if (raw) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+    }
+    return 5_000;
+  }
+
+  public async callInit(gen: number, clientVersion: string): Promise<unknown> {
+    const timeoutMs = this.getInitTimeoutMs();
+    const isFirstPackagedInit = app.isPackaged && !this.hasCompletedInit;
+    this.clearColdStartNoticeTimer();
+    if (isFirstPackagedInit) {
+      const noticeMs = this.getColdStartNoticeMs();
+      this.coldStartNoticeTimer = setTimeout(() => {
+        this.coldStartNoticeTimer = null;
+        if (gen !== this.generation || this.shuttingDown) return;
+        if (this.status.state === 'handshaking' && this.proc && this.proc.exitCode === null) {
+          this.logBridgeEvent(`gen=${gen} cold-start verification notice shown after ${noticeMs}ms`);
+          this.setStatus({
+            state: 'handshaking',
+            error: null,
+            hint: 'First launch: your system is verifying the app. This can take a few minutes.',
+          });
+        }
+      }, noticeMs);
+    }
+
+    try {
+      return await this.call('app.init', { client_version: clientVersion, protocol_version: 1 }, timeoutMs);
+    } catch (err) {
+      this.clearColdStartNoticeTimer();
+      if (gen === this.generation && this.status.state === 'handshaking') {
+        const msg = err instanceof Error ? err.message : String(err);
+        const hint = app.isPackaged
+          ? this.packagedReinstallHint()
+          : 'Open Settings & System Setup to inspect Python configuration.';
+        this.logBridgeEvent(`gen=${gen} app.init failed (${timeoutMs}ms): ${msg}`);
+        this.terminateChildSync(this.proc);
+        this.proc = null;
+        this.setStatus({ state: 'failed', pid: null, error: msg, hint });
+      }
+      throw err;
+    }
+  }
+
   public markReady(gen: number): void {
     if (gen !== this.generation || this.shuttingDown) return;
+    this.clearColdStartNoticeTimer();
+    this.hasCompletedInit = true;
     this.reconnectAttempt = 0;
     this.setStatus({ state: 'running', pid: this.proc?.pid ?? null, error: null, hint: null, reconnectAttempt: 0 });
   }
@@ -631,6 +705,7 @@ export class BridgeProcess {
 
   private handleDeadGeneration(gen: number, message: string, hint: string | null): void {
     if (gen !== this.generation) return;
+    this.clearColdStartNoticeTimer();
     this.generation += 1;
     this.proc = null;
     this.rejectAllPending(new BridgeUnavailableError(message));
@@ -819,6 +894,7 @@ export class BridgeProcess {
   public async shutdown(): Promise<void> {
     if (this.shuttingDown) return;
     this.shuttingDown = true;
+    this.clearColdStartNoticeTimer();
     this.generation += 1;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
