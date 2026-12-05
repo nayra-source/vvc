@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import base64
 import dataclasses
+import hashlib
+import json
 import subprocess
 import tempfile
 from pathlib import Path
@@ -13,6 +15,102 @@ from vvc.languages import is_cjk_language, is_rtl_language
 from vvc.media.captions import build_ass, default_caption_font, plan_caption_events, subtitles_filter
 from vvc.media.reframe import final_size, preview_filter
 from vvc.models import Segment, Transcript, VVCError, Word
+
+
+def compute_transcript_hash(transcript: Transcript) -> str:
+    """Return a stable SHA-256 hex digest of transcript language and word timings/texts."""
+    h = hashlib.sha256()
+    h.update(str(transcript.language).encode("utf-8"))
+    for seg in transcript.segments:
+        h.update(b"\nS:")
+        for w in seg.words:
+            h.update(f"{w.text}|{w.start:.4f}|{w.end:.4f};".encode("utf-8"))
+    return h.hexdigest()[:24]
+
+
+def compute_caption_events_key(
+    *,
+    transcript_hash: str,
+    t0: float,
+    t1: float,
+    video_w: int,
+    video_h: int,
+    aspect: str,
+    fit: str,
+    output_height: int,
+    raw_style: dict[str, Any] | None,
+    word_edits: dict[str, str] | None,
+) -> str:
+    """Compute cache key from ONLY inputs that change caption events (excludes position/colors)."""
+    style = _parse_caption_style(raw_style) if isinstance(raw_style, dict) else _parse_caption_style({})
+    key_obj = {
+        "v": 1,
+        "th": transcript_hash,
+        "t0": round(float(t0), 4),
+        "t1": round(float(t1), 4),
+        "vw": int(video_w),
+        "vh": int(video_h),
+        "aspect": str(aspect),
+        "fit": str(fit),
+        "oh": int(output_height),
+        "wpl": int(style.words_per_line),
+        "sr": round(float(style.size_ratio), 4),
+        "uc": bool(style.uppercase),
+        "haw": bool(style.highlight_active_word),
+        "font": str(style.font),
+        "we": sorted((str(k), str(v)) for k, v in word_edits.items()) if word_edits else [],
+    }
+    raw = json.dumps(key_obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:32]
+
+
+def precompute_caption_events_for_clips(
+    *,
+    transcript: Transcript,
+    clips: list[Any],
+    video_w: int,
+    video_h: int,
+    aspect: str,
+    fit: str,
+    output_height: int,
+    raw_style: dict[str, Any] | None,
+    word_edits: dict[str, str] | None = None,
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Compute caption event payloads for all clips.
+
+    Returns (disk_entries_by_key, renderer_payloads_by_clip_id).
+    """
+    th = compute_transcript_hash(transcript)
+    disk_entries: dict[str, dict[str, Any]] = {}
+    by_clip_id: dict[str, dict[str, Any]] = {}
+    for clip in clips:
+        key = compute_caption_events_key(
+            transcript_hash=th,
+            t0=clip.start,
+            t1=clip.end,
+            video_w=video_w,
+            video_h=video_h,
+            aspect=aspect,
+            fit=fit,
+            output_height=output_height,
+            raw_style=raw_style,
+            word_edits=word_edits,
+        )
+        payload = build_caption_events_payload(
+            transcript=transcript,
+            t0=clip.start,
+            t1=clip.end,
+            video_w=video_w,
+            video_h=video_h,
+            aspect=aspect,
+            fit=fit,
+            output_height=output_height,
+            raw_style=raw_style,
+            word_edits=word_edits,
+        )
+        disk_entries[key] = {"clip_id": int(clip.id), "payload": payload}
+        by_clip_id[str(int(clip.id))] = {"key": key, **payload}
+    return disk_entries, by_clip_id
 
 
 def apply_word_edits(transcript: Transcript, word_edits: dict[str, str] | None) -> Transcript:

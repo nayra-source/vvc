@@ -7,18 +7,27 @@ import {
   isDownloadUserError,
   isStreamInfoSummary,
 } from './api/client';
-import type { AnalysisResultSummary, DownloadProgressPayload, ExportResult, ScoredClip, WorkspaceId } from './api/types';
+import type {
+  AnalysisResultSummary,
+  CaptionEventsResult,
+  DownloadProgressPayload,
+  ExportResult,
+  ScoredClip,
+  WorkspaceId,
+} from './api/types';
 import {
   flushAnalyzeCaptionSettings,
   renderAnalyzeScreen,
   syncAnalyzeCaptionConfig,
   updateAnalyzeProgress,
 } from './screens/analyzeScreen';
-import { renderExportScreen, syncExportCaptions } from './screens/exportScreen';
+import { renderExportScreen, seedCaptionEvents, seedClipPreview, syncExportCaptions } from './screens/exportScreen';
 import { sanitizeFileStemClient } from './screens/sourceDownload';
 import { probeAndLoadVideo, renderSourceScreen } from './screens/sourceScreen';
 import { store, type AppStoreState } from './state/store';
-import { createAppHeader, openConfirmModal, ToastManager, type StepId, type StepStatus } from './ui';
+import { createAppHeader, openConfirmModal, showError, ToastManager, type StepId, type StepStatus } from './ui';
+import { waitForEventsReady } from './utils/captionCache';
+import { formatError } from './utils/errors';
 import { plural } from './utils/format';
 
 function releaseMediaElements(root: HTMLElement): void {
@@ -419,19 +428,23 @@ async function bootstrap(): Promise<void> {
           },
         });
         void client.assetsEnsure().catch((err) => {
-          const msg = err instanceof Error ? err.message : 'Connect to the internet to finish first-time setup.';
+          const formatted = formatError(err, 'assets');
           store.update({
             assetProvisioning: {
               status: 'error',
               fraction: 0,
               message: 'Internet connection needed to finish first-time setup',
-              error: msg,
+              error: `${formatted.userMessage} ${formatted.userHint}`,
             },
           });
         });
       }
     }
   });
+
+  let captionEventsReady = false;
+  let pendingCaptionEvents: Record<string, CaptionEventsResult> | undefined;
+  const eventsReadyListeners = new Set<() => void>();
 
   api.onBridgeEvent((raw) => {
     if (!isBridgeEvent(raw)) return;
@@ -487,8 +500,30 @@ async function bootstrap(): Promise<void> {
         if (typeof n.message === 'string' && n.message) {
           toasts.show(n.message, 'info', 6000);
         }
+      } else if (raw.name === 'preview_ready' && raw.payload && typeof raw.payload === 'object') {
+        seedClipPreview(raw.payload as {
+          video_path?: string;
+          clip_id?: number;
+          start?: number;
+          end?: number;
+          aspect?: string;
+          fit?: string;
+          speaker_focus?: boolean;
+          path?: string;
+        });
+      } else if (raw.name === 'events_ready' && raw.payload && typeof raw.payload === 'object') {
+        const evp = raw.payload as { events_ready?: unknown; caption_events?: Record<string, CaptionEventsResult> };
+        if (evp.caption_events && typeof evp.caption_events === 'object') {
+          pendingCaptionEvents = evp.caption_events;
+        }
+        captionEventsReady = evp.events_ready !== false;
+        eventsReadyListeners.forEach((cb) => cb());
       }
     } else if (raw.type === 'progress') {
+      if (raw.kind === 'analyze' && raw.fraction <= 0.05) {
+        captionEventsReady = false;
+        pendingCaptionEvents = undefined;
+      }
       if (raw.kind === 'assets') {
         const prevFrac = store.getState().assetProvisioning.fraction;
         store.update({
@@ -536,14 +571,39 @@ async function bootstrap(): Promise<void> {
           url: curDl.url,
         });
       } else if (raw.kind === 'analyze' && raw.payload && typeof raw.payload === 'object') {
-        const p = raw.payload as { analysis: AnalysisResultSummary; clips: ScoredClip[] };
+        const p = raw.payload as {
+          analysis: AnalysisResultSummary;
+          clips: ScoredClip[];
+          events_ready?: boolean;
+          caption_events?: Record<string, CaptionEventsResult>;
+        };
+        const batch = p.caption_events ?? pendingCaptionEvents;
+        const curState = store.getState();
+        const videoPath = curState.video?.path ?? '';
+        const rawLang = p.analysis?.language || curState.settings?.analysis.language;
+        const lang = rawLang === null ? 'auto' : (rawLang || 'en');
+        if (batch && videoPath) {
+          seedCaptionEvents(videoPath, p.clips, lang, curState.settings?.export, batch);
+        }
+        if (p.events_ready) {
+          captionEventsReady = true;
+        }
         store.update({
           activeTask: null,
           analysis: p.analysis,
           clips: p.clips,
           statusMessage: `Found ${plural(p.clips.length, 'clip')}`,
         });
-        window.setTimeout(() => {
+        const minBeat = new Promise<void>((r) => window.setTimeout(r, 600));
+        const waitReady = waitForEventsReady(
+          () => captionEventsReady,
+          (cb) => {
+            eventsReadyListeners.add(cb);
+            return () => eventsReadyListeners.delete(cb);
+          },
+          3000,
+        );
+        void Promise.all([minBeat, waitReady]).then(() => {
           if (store.getState().workspace === 'analyze') {
             if (store.getState().clips.length > 0) {
               store.setWorkspace('export');
@@ -552,7 +612,7 @@ async function bootstrap(): Promise<void> {
               store.setWorkspace('source');
             }
           }
-        }, 600);
+        });
       } else if (raw.kind === 'export' && Array.isArray(raw.payload)) {
         const results = raw.payload as ExportResult[];
         const okCount = results.filter((r) => r.ok && r.mode !== 'skipped').length;
@@ -594,6 +654,7 @@ async function bootstrap(): Promise<void> {
         store.update({ activeTask: null, statusMessage: 'Ready' });
       }
     } else if (raw.type === 'error') {
+      const formatted = formatError(raw, raw.kind);
       if (raw.kind === 'assets') {
         store.update({
           activeTask: null,
@@ -602,7 +663,7 @@ async function bootstrap(): Promise<void> {
             status: 'error',
             fraction: 0,
             message: 'Internet connection needed to finish first-time setup',
-            error: raw.message || 'Connect to the internet and click Retry to finish setup.',
+            error: `${formatted.userMessage} ${formatted.userHint}`,
           },
         });
         return;
@@ -610,7 +671,7 @@ async function bootstrap(): Promise<void> {
       if (raw.kind === 'analyze') {
         store.update({
           activeTask: null,
-          analysisError: raw.message || 'Analysis failed. Please try again.',
+          analysisError: `${formatted.userMessage} ${formatted.userHint}`,
           statusMessage: 'Analysis failed',
         });
       } else {
@@ -621,10 +682,15 @@ async function bootstrap(): Promise<void> {
         store.updateDownload({
           fetchState: 'error',
           progress: null,
-          error: curErr ?? { code: 'download_error', message: raw.message, hint: '', action: 'retry' },
+          error: curErr ?? {
+            code: formatted.code,
+            message: formatted.userMessage,
+            hint: formatted.userHint,
+            action: formatted.retryable ? 'retry' : 'none',
+          },
         });
       }
-      toasts.show(raw.message, 'danger');
+      showError(toasts, raw, { context: raw.kind });
     }
   });
 

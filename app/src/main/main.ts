@@ -282,6 +282,11 @@ app.whenReady().then(() => {
             if (typeof tp === 'string' && tp) {
               allowMediaPath(tp);
             }
+          } else if (ev.type === 'item' && ev.name === 'preview_ready' && typeof ev.payload === 'object' && ev.payload !== null) {
+            const pp = (ev.payload as Record<string, unknown>).path;
+            if (typeof pp === 'string' && pp) {
+              allowMediaPath(pp);
+            }
           }
         }
         sendToRenderer('vvc:bridge-event', params);

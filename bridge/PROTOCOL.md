@@ -75,7 +75,7 @@ Immediately after spawn, the Electron main process sends `app.init`.
 | `settings.get` | `{}` | `AppSettings` | Loads current `settings.json`. |
 | `settings.set` | `{ settings: AppSettings }` | `AppSettings` | Validates, persists atomically via `save_settings`, returns normalized settings. |
 | `video.probe` | `{ path: string }` | `VideoInfo` | Runs `probe(ffprobe, path)`; adds `path` to media allow-list & `recent_videos`. |
-| `analysis.start` | `{ path: string, force?: boolean, settings?: AnalysisSettings }` | `{ task_id: string }` | Starts background `make_analysis_task`; emits `ProgressEvent`, `LogEvent`, `DoneEvent` (`{ analysis: AnalysisResultSummary, clips: ScoredClip[] }`). |
+| `analysis.start` | `{ path: string, force?: boolean, settings?: AnalysisSettings }` | `{ task_id: string }` | Starts background `make_analysis_task`; emits `ProgressEvent`, `LogEvent`, `ItemEvent` (`name: "events_ready"` with `{ events_ready: true, caption_events: Record<string, CaptionEventsResult> }`), `DoneEvent` (`{ analysis: AnalysisResultSummary, clips: ScoredClip[] }`). |
 | `analysis.rank` | `{ settings?: AnalysisSettings }` | `{ task_id: string }` | Re-ranks the in-memory `AnalysisResult` via `make_rank_task`; emits `DoneEvent` (`{ clips: ScoredClip[] }`). |
 | `analysis.cancel` | `{ task_id?: string }` | `{ cancelled: boolean }` | Signals `CancelToken.cancel()`. |
 | `cache.info` | `{}` | `{ size_bytes: number, entry_count?: number }` | Queries `AnalysisCache.size_bytes()`. |
@@ -86,7 +86,7 @@ Immediately after spawn, the Electron main process sends `app.init`.
 | `reframe.preview` | `{ aspect: string, fit: string, output_height: number, video_width: number, video_height: number, face_aware: boolean, t?: number }` | `{ out_w: number, out_h: number, crop_rect?: { x: number, y: number, w: number, h: number }, face_rect?: { x: number, y: number, w: number, h: number } | null }` | Computes `final_size` and normalized overlay coordinates for WYSIWYG monitor. |
 | `captions.events` | `{ clip_id?: number, t0?: number, t1?: number, aspect?: string, fit?: string, output_height?: number, style?: CaptionStyle, word_edits?: Record<string, string> }` | `{ out_w: number, out_h: number, font_family: string, rtl: boolean, cjk: boolean, events: CaptionEvent[] }` | Plans clip-relative word-highlighted caption events for live card overlay preview. |
 | `captions.exact_frame` | `{ clip_id?: number, t0?: number, t1?: number, t?: number, aspect?: string, fit?: string, face_aware?: boolean, output_height?: number, captions?: boolean, style?: CaptionStyle, word_edits?: Record<string, string> }` | `{ data_url: string, width: number, height: number }` | Renders a single PNG frame with reframing and burned-in `.ass` subtitles via FFmpeg. |
-| `preview.clip` | `{ path: string, start: number, end: number, max_height?: number }` | `{ path: string }` | Renders lightweight preview MP4 into `dirs.cache` and allow-lists it for `vvc-media://`. |
+| `preview.clip` | `{ path: string, start: number, end: number, max_height?: number }` | `{ path: string }` | Renders lightweight preview MP4 into `dirs.cache` and allow-lists it for `vvc-media://`. Background prewarm also emits `ItemEvent` `name: "preview_ready"` with `{ video_path, clip_id, start, end, aspect, fit, speaker_focus, path }`. |
 | `export.start` | `{ clips: ScoredClip[], settings?: ExportSettings }` | `{ task_id: string }` | Starts `make_export_task`; emits `ItemEvent` (`clip_started`, `clip_exported`), `ProgressEvent`, `DoneEvent` (`ExportResult[]`). Allow-lists exported paths. |
 | `export.cancel` | `{ task_id?: string }` | `{ cancelled: boolean }` | Signals `CancelToken.cancel()`. |
 | `ollama.test` | `{ url: string, model: string }` | `{ available: boolean, error?: string }` | Calls `OllamaClient(url, model, log).available()`. |
@@ -136,7 +136,9 @@ Every `vvc.core.events.Event` is pushed to `stdout` as a JSON-RPC 2.0 notificati
 | `ProgressEvent` | `"progress"` | `kind: string`, `stage: string`, `fraction: number (0..1)`, `message: string`, `eta_s: number | null` |
 | `ItemEvent` | `"item"` | `kind: string`, `name: "clip_started" | "clip_exported" | string`, `payload: ClipStartedPayload | ExportResult | unknown` |
 | `DoneEvent` | `"done"` | `kind: string`, `cancelled: boolean`, `payload: unknown` |
-| `ErrorEvent` | `"error"` | `kind: string`, `message: string`, `traceback: string` |
+| `ErrorEvent` | `"error"` | `kind: string`, `message: string`, `traceback: string`, `code: string`, `user_message: string`, `user_hint: string`, `retryable: boolean`, `technical_detail: string` |
+
+JSON-RPC error responses (`-32001`, `-32002`, `-32603`) also include `error.data`: `{ code, user_message, user_hint, technical_detail, retryable }` while logging the full traceback to the sidecar log file.
 
 ---
 

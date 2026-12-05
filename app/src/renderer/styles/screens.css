@@ -1095,6 +1095,7 @@
 .clip-card__thumb-overlay {
   position: absolute;
   inset: 0;
+  z-index: 2;
   background: linear-gradient(transparent 30%, rgba(0, 0, 0, 0.75));
   display: flex;
   flex-direction: column;

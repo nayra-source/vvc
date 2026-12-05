@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import os
 import shutil
 import tempfile
+import time
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -164,12 +167,23 @@ def result_from_dict(
     )
 
 
+EVENTS_CACHE_VERSION = 1
+EVENTS_MAX_AGE_DAYS = 7.0
+EVENTS_MAX_TOTAL_BYTES = 50 * 1024 * 1024
+_cache_logger = logging.getLogger("vvc.core.cache")
+
+
 class AnalysisCache:
     """Disk cache for AnalysisResult entries, keyed by video path, file metadata, model, and language."""
 
     def __init__(self, cache_dir: Path) -> None:
         self._analysis_dir = cache_dir / "analysis"
         self._analysis_dir.mkdir(parents=True, exist_ok=True)
+        self.cleanup_caption_events()
+
+    def entry_dir(self, video: Path, whisper_model: str, language: str | None) -> Path:
+        """Return the cache directory for a given video, model, and language."""
+        return self._analysis_dir / self.key(video, whisper_model, language)
 
     def key(self, video: Path, whisper_model: str, language: str | None) -> str:
         """Compute SHA-1 hash from resolved path, size, mtime_ns, whisper_model, language, and pipeline version."""
@@ -497,6 +511,162 @@ class AnalysisCache:
             elif child.is_file():
                 child.unlink(missing_ok=True)
         return count
+
+    def load_caption_event(self, entry_dir: Path, event_key: str) -> dict[str, Any] | None:
+        """Load one cached caption-events payload by key. Returns None on miss or corruption."""
+        try:
+            events_path = entry_dir / "events.json"
+            if not events_path.is_file():
+                return None
+            raw = json.loads(events_path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict) or raw.get("version") != EVENTS_CACHE_VERSION:
+                return None
+            entries = raw.get("entries")
+            if not isinstance(entries, dict):
+                return None
+            hit = entries.get(event_key)
+            if not isinstance(hit, dict):
+                return None
+            payload = hit.get("payload")
+            return payload if isinstance(payload, dict) else None
+        except Exception as exc:
+            _cache_logger.warning("Failed to read caption events cache (%s): %s", entry_dir, exc)
+            return None
+
+    def save_caption_events(
+        self,
+        entry_dir: Path,
+        new_entries: dict[str, dict[str, Any]],
+        *,
+        replace_clip_ids: set[int] | None = None,
+    ) -> None:
+        """Atomically merge/save caption event entries into entry_dir/events.json."""
+        if not new_entries and not replace_clip_ids:
+            return
+        try:
+            entry_dir.mkdir(parents=True, exist_ok=True)
+            events_path = entry_dir / "events.json"
+            existing: dict[str, Any] = {}
+            if events_path.is_file():
+                try:
+                    raw = json.loads(events_path.read_text(encoding="utf-8"))
+                    if isinstance(raw, dict) and raw.get("version") == EVENTS_CACHE_VERSION:
+                        ent = raw.get("entries")
+                        if isinstance(ent, dict):
+                            existing = dict(ent)
+                except Exception:
+                    existing = {}
+
+            if replace_clip_ids:
+                existing = {
+                    k: v
+                    for k, v in existing.items()
+                    if not (isinstance(v, dict) and v.get("clip_id") in replace_clip_ids)
+                }
+
+            now = time.time()
+            for k, v in new_entries.items():
+                existing[k] = {
+                    "clip_id": int(v.get("clip_id", 0)),
+                    "updated_at": now,
+                    "payload": v.get("payload", v),
+                }
+
+            doc = {
+                "version": EVENTS_CACHE_VERSION,
+                "updated_at": now,
+                "entries": existing,
+            }
+            fd, tmp_name = tempfile.mkstemp(prefix=".events_", suffix=".tmp", dir=str(entry_dir))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump(doc, fh, separators=(",", ":"))
+                os.replace(tmp_name, events_path)
+            except Exception:
+                Path(tmp_name).unlink(missing_ok=True)
+                raise
+        except Exception as exc:
+            _cache_logger.warning("Failed to write caption events cache (%s): %s", entry_dir, exc)
+
+    def prune_caption_events(
+        self,
+        entry_dir: Path,
+        *,
+        keep_clip_ids: set[int] | None = None,
+        remove_clip_ids: set[int] | None = None,
+    ) -> None:
+        """Remove stale clip entries from entry_dir/events.json without failing."""
+        try:
+            events_path = entry_dir / "events.json"
+            if not events_path.is_file():
+                return
+            raw = json.loads(events_path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict) or raw.get("version") != EVENTS_CACHE_VERSION:
+                return
+            entries = raw.get("entries")
+            if not isinstance(entries, dict):
+                return
+            filtered: dict[str, Any] = {}
+            for k, v in entries.items():
+                cid = v.get("clip_id") if isinstance(v, dict) else None
+                if remove_clip_ids is not None and cid in remove_clip_ids:
+                    continue
+                if keep_clip_ids is not None and cid not in keep_clip_ids:
+                    continue
+                filtered[k] = v
+            if len(filtered) == len(entries):
+                return
+            doc = {"version": EVENTS_CACHE_VERSION, "updated_at": time.time(), "entries": filtered}
+            fd, tmp_name = tempfile.mkstemp(prefix=".events_", suffix=".tmp", dir=str(entry_dir))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump(doc, fh, separators=(",", ":"))
+                os.replace(tmp_name, events_path)
+            except Exception:
+                Path(tmp_name).unlink(missing_ok=True)
+                raise
+        except Exception as exc:
+            _cache_logger.warning("Failed to prune caption events cache (%s): %s", entry_dir, exc)
+
+    def cleanup_caption_events(
+        self,
+        max_age_days: float = EVENTS_MAX_AGE_DAYS,
+        max_total_bytes: int = EVENTS_MAX_TOTAL_BYTES,
+    ) -> int:
+        """Remove events.json files older than max_age_days or exceeding max_total_bytes (oldest first)."""
+        removed = 0
+        try:
+            if not self._analysis_dir.is_dir():
+                return 0
+            now = time.time()
+            max_age_s = max(0.0, float(max_age_days)) * 86400.0
+            remaining: list[tuple[float, int, Path]] = []
+            for ev_path in self._analysis_dir.glob("*/events.json"):
+                try:
+                    st = ev_path.stat()
+                    if max_age_s > 0 and (now - st.st_mtime) > max_age_s:
+                        ev_path.unlink(missing_ok=True)
+                        removed += 1
+                    else:
+                        remaining.append((st.st_mtime, st.st_size, ev_path))
+                except OSError:
+                    continue
+
+            total_bytes = sum(sz for _, sz, _ in remaining)
+            if total_bytes > max_total_bytes:
+                remaining.sort(key=lambda item: item[0])  # oldest first
+                for _, sz, ev_path in remaining:
+                    if total_bytes <= max_total_bytes:
+                        break
+                    try:
+                        ev_path.unlink(missing_ok=True)
+                        total_bytes -= sz
+                        removed += 1
+                    except OSError:
+                        continue
+        except Exception as exc:
+            _cache_logger.warning("Failed to cleanup caption events cache: %s", exc)
+        return removed
 
     def size_bytes(self) -> int:
         """Calculate total size of all cache files in bytes."""

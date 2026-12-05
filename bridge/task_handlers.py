@@ -236,6 +236,13 @@ def handle_analysis_start(ctx: BridgeContext, params: dict[str, Any]) -> dict[st
                 force=force,
             )
             res, clips = inner_task(cancel, emit)
+            if clips:
+                emit.progress("analyze", 0.98, "Preparing captions...")
+            by_clip_id = _precompute_and_cache_caption_events(ctx, res, clips)
+            emit.item(
+                "events_ready",
+                {"events_ready": True, "caption_events": by_clip_id},
+            )
             _prewarm_clips_async(ctx, ctx.hw, res, clips)
             return res, clips
 
@@ -354,11 +361,51 @@ def handle_analysis_load_cached(ctx: BridgeContext, params: dict[str, Any]) -> d
     if ctx.hw is not None and clips:
         _prewarm_clips_async(ctx, ctx.hw, res, clips)
 
+    by_clip_id = _precompute_and_cache_caption_events(ctx, res, clips)
     return {
         "video": serialize_video_info(res.video),
         "analysis": serialize_analysis_summary(res),
         "clips": [serialize_scored_clip(c) for c in clips],
+        "events_ready": True,
+        "caption_events": by_clip_id,
     }
+
+
+def _precompute_and_cache_caption_events(
+    ctx: BridgeContext,
+    res: Any,
+    clips: list[ScoredClip],
+) -> dict[str, dict[str, Any]]:
+    import dataclasses
+    from bridge.caption_helpers import precompute_caption_events_for_clips
+
+    if res is None or not clips:
+        return {}
+    try:
+        exp = ctx.settings.export
+        raw_style = dataclasses.asdict(exp.caption_style)
+        disk_entries, by_clip_id = precompute_caption_events_for_clips(
+            transcript=res.transcript,
+            clips=clips,
+            video_w=res.video.width,
+            video_h=res.video.height,
+            aspect=exp.aspect,
+            fit=exp.fit,
+            output_height=exp.output_height,
+            raw_style=raw_style,
+            word_edits=None,
+        )
+        if ctx.cache is not None and disk_entries:
+            entry_dir = ctx.cache.entry_dir(res.video.path, res.whisper_model, res.language_hint)
+            ctx.cache.save_caption_events(
+                entry_dir,
+                disk_entries,
+                replace_clip_ids={int(c.id) for c in clips},
+            )
+        return by_clip_id
+    except Exception as exc:
+        logger.warning("Caption event precompute failed (continuing without cache): %s", exc)
+        return {}
 
 
 def _persist_clips(ctx: BridgeContext) -> None:
@@ -370,6 +417,12 @@ def _persist_clips(ctx: BridgeContext) -> None:
                 ctx.analysis.language_hint,
                 ctx.clips,
             )
+            entry_dir = ctx.cache.entry_dir(
+                ctx.analysis.video.path,
+                ctx.analysis.whisper_model,
+                ctx.analysis.language_hint,
+            )
+            ctx.cache.prune_caption_events(entry_dir, keep_clip_ids={int(c.id) for c in ctx.clips})
         except Exception:
             pass
 
@@ -631,7 +684,7 @@ import atexit
 atexit.register(_cancel_prewarm)
 
 DEFAULT_PREVIEW_CACHE_TTL_DAYS = 7.0
-DEFAULT_PREVIEW_CACHE_MAX_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB
+DEFAULT_PREVIEW_CACHE_MAX_BYTES = 1 * 1024 * 1024 * 1024  # 1 GB
 
 
 def _is_protected_cache_file(name: str, inflight_keys: set[str]) -> bool:
@@ -1048,11 +1101,12 @@ def _prewarm_clips_sync(
         )
         out_path = ctx.dirs.cache / "previews" / f"prev_{key}.mp4"
         if out_path.is_file() and out_path.stat().st_size > 0:
+            _emit_preview_ready(ctx, analysis.video.path, clip, exp, out_path)
             return
         if cancel is not None and cancel.is_set():
             return
         try:
-            _render_clip_preview_file(
+            rendered = _render_clip_preview_file(
                 ctx=ctx,
                 hw=hw,
                 video_path=analysis.video.path,
@@ -1072,6 +1126,7 @@ def _prewarm_clips_sync(
                 out_path=out_path,
                 key=key,
             )
+            _emit_preview_ready(ctx, analysis.video.path, clip, exp, rendered)
         except Exception as exc:
             logger.debug("Preview prewarm failed for clip %s: %s", clip.id, exc)
 
@@ -1094,6 +1149,30 @@ def _prewarm_clips_sync(
                     pass
     if cancel is None or not cancel.is_set():
         cleanup_preview_cache_async(ctx.dirs.cache)
+
+
+def _emit_preview_ready(ctx: BridgeContext, video_path: Path, clip: ScoredClip, exp: Any, out_path: Path) -> None:
+    try:
+        from vvc.core.events import ItemEvent
+
+        ctx.bridge.put(
+            ItemEvent(
+                kind="preview",
+                name="preview_ready",
+                payload={
+                    "video_path": str(video_path),
+                    "clip_id": int(clip.id),
+                    "start": float(clip.start),
+                    "end": float(clip.end),
+                    "aspect": str(exp.aspect),
+                    "fit": str(exp.fit),
+                    "speaker_focus": bool(exp.speaker_focus),
+                    "path": str(out_path),
+                },
+            )
+        )
+    except Exception:
+        pass
 
 
 def _prewarm_clips_async(ctx: BridgeContext, hw: Any, analysis: Any, clips: list[ScoredClip]) -> CancelToken:
@@ -1343,6 +1422,16 @@ def handle_clips_update(ctx: BridgeContext, params: dict[str, Any]) -> dict[str,
         )
     ctx.clips = updated
     _persist_clips(ctx)
+    if ctx.analysis is not None and ctx.cache is not None:
+        try:
+            entry_dir = ctx.cache.entry_dir(
+                ctx.analysis.video.path,
+                ctx.analysis.whisper_model,
+                ctx.analysis.language_hint,
+            )
+            ctx.cache.prune_caption_events(entry_dir, remove_clip_ids={int(c.id) for c in updated})
+        except Exception:
+            pass
     serialized = [serialize_scored_clip(c) for c in updated]
     ctx.bridge.put(
         __import__("vvc.core.events", fromlist=["ItemEvent"]).ItemEvent(
@@ -1451,7 +1540,11 @@ def handle_clips_restore(ctx: BridgeContext, params: dict[str, Any]) -> dict[str
 
 def handle_captions_events(ctx: BridgeContext, params: dict[str, Any]) -> dict[str, Any]:
     import dataclasses
-    from bridge.caption_helpers import build_caption_events_payload
+    from bridge.caption_helpers import (
+        build_caption_events_payload,
+        compute_caption_events_key,
+        compute_transcript_hash,
+    )
 
     if ctx.video is None or ctx.analysis is None:
         return {"out_w": 0, "out_h": 0, "font_family": "Helvetica Neue", "events": []}
@@ -1459,27 +1552,66 @@ def handle_captions_events(ctx: BridgeContext, params: dict[str, Any]) -> dict[s
     clip_id = params.get("clip_id")
     t0 = float(params.get("t0", 0.0))
     t1 = float(params.get("t1", ctx.video.duration))
+    cid_int: int | None = None
     if clip_id is not None:
-        cid = int(clip_id)
+        cid_int = int(clip_id)
         for c in ctx.clips:
-            if c.id == cid:
+            if c.id == cid_int:
                 t0, t1 = c.start, c.end
                 break
 
     exp = ctx.settings.export
+    aspect = str(params.get("aspect", exp.aspect))
+    fit = str(params.get("fit", exp.fit))
+    output_height = int(params.get("output_height", exp.output_height))
     raw_style = params.get("style") if isinstance(params.get("style"), dict) else dataclasses.asdict(exp.caption_style)
-    return build_caption_events_payload(
+    word_edits = params.get("word_edits") if isinstance(params.get("word_edits"), dict) else None
+
+    entry_dir: Path | None = None
+    event_key: str | None = None
+    if ctx.cache is not None:
+        try:
+            entry_dir = ctx.cache.entry_dir(
+                ctx.analysis.video.path,
+                ctx.analysis.whisper_model,
+                ctx.analysis.language_hint,
+            )
+            event_key = compute_caption_events_key(
+                transcript_hash=compute_transcript_hash(ctx.analysis.transcript),
+                t0=t0,
+                t1=t1,
+                video_w=ctx.video.width,
+                video_h=ctx.video.height,
+                aspect=aspect,
+                fit=fit,
+                output_height=output_height,
+                raw_style=raw_style,
+                word_edits=word_edits,
+            )
+            cached = ctx.cache.load_caption_event(entry_dir, event_key)
+            if cached is not None:
+                return cached
+        except Exception as exc:
+            logger.warning("Caption event cache lookup failed: %s", exc)
+
+    payload = build_caption_events_payload(
         transcript=ctx.analysis.transcript,
         t0=t0,
         t1=t1,
         video_w=ctx.video.width,
         video_h=ctx.video.height,
-        aspect=str(params.get("aspect", exp.aspect)),
-        fit=str(params.get("fit", exp.fit)),
-        output_height=int(params.get("output_height", exp.output_height)),
+        aspect=aspect,
+        fit=fit,
+        output_height=output_height,
         raw_style=raw_style,
-        word_edits=params.get("word_edits") if isinstance(params.get("word_edits"), dict) else None,
+        word_edits=word_edits,
     )
+    if ctx.cache is not None and entry_dir is not None and event_key is not None:
+        ctx.cache.save_caption_events(
+            entry_dir,
+            {event_key: {"clip_id": cid_int or 0, "payload": payload}},
+        )
+    return payload
 
 
 def handle_captions_exact_frame(ctx: BridgeContext, params: dict[str, Any]) -> dict[str, Any]:

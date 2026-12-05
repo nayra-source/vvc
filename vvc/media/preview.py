@@ -136,6 +136,8 @@ def render_preview_clip(
         "aac",
         "-b:a",
         "96k",
+        "-movflags",
+        "+faststart",
         str(out_path),
     ]
 

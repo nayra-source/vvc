@@ -1,14 +1,70 @@
 import { client, toMediaUrl } from '../api/client';
-import type { CaptionEventItem, CaptionEventsResult, CaptionStyle, ScoredClip } from '../api/types';
+import type { CaptionEventItem, CaptionEventsResult, CaptionStyle, ExportSettings, ScoredClip } from '../api/types';
 import { store, type AppStoreState } from '../state/store';
-import { createBadge, createButton, createCheckbox, openConfirmModal, openConflictModal, type ToastManager } from '../ui';
+import { createBadge, createButton, createCheckbox, openConfirmModal, openConflictModal, showError, type ToastManager } from '../ui';
 import { openTrimModal } from '../ui/TrimModal';
 import { plural } from '../utils/format';
+import {
+  buildCaptionEventsCacheKey,
+  CaptionEventsLruCache,
+  seedCaptionCacheFromBatch,
+} from '../utils/captionCache';
 
 const clipThumbCache = new Map<string, string>();
 const clipPreviewCache = new Map<string, string>();
-const clipCaptionEventsCache = new Map<string, CaptionEventsResult>();
+const clipPreviewListeners = new Map<string, (path: string) => void>();
+const clipCaptionEventsCache = new CaptionEventsLruCache(200);
 const exportCaptionSyncMap = new WeakMap<HTMLElement, Set<(state: AppStoreState, reloadEvents?: boolean) => void>>();
+
+export function makePreviewCacheKey(
+  videoPath: string,
+  clipId: number,
+  start: number,
+  end: number,
+  aspect: string,
+  fit: string,
+  speakerFocus: boolean,
+): string {
+  const sig = JSON.stringify({ aspect, fit, speaker_focus: speakerFocus });
+  return `${videoPath}:${clipId}:${start.toFixed(2)}:${end.toFixed(2)}:${sig}`;
+}
+
+export function seedClipPreview(p: {
+  video_path?: string;
+  clip_id?: number;
+  start?: number;
+  end?: number;
+  aspect?: string;
+  fit?: string;
+  speaker_focus?: boolean;
+  path?: string;
+}): void {
+  if (!p.video_path || typeof p.clip_id !== 'number' || typeof p.start !== 'number' || typeof p.end !== 'number' || !p.path) {
+    return;
+  }
+  const key = makePreviewCacheKey(
+    p.video_path,
+    p.clip_id,
+    p.start,
+    p.end,
+    p.aspect ?? '9:16 Vertical',
+    p.fit ?? 'Crop to fill',
+    p.speaker_focus ?? true,
+  );
+  clipPreviewCache.set(key, p.path);
+  const cb = clipPreviewListeners.get(key);
+  if (cb) cb(p.path);
+}
+
+export function seedCaptionEvents(
+  videoPath: string,
+  clips: readonly ScoredClip[],
+  lang: string,
+  exportSettings: ExportSettings | undefined,
+  byClipId: Record<string, CaptionEventsResult> | undefined,
+): number {
+  return seedCaptionCacheFromBatch(clipCaptionEventsCache, videoPath, clips, lang, exportSettings, byClipId);
+}
 
 const CLIPS_PAGE_SIZE = 24;
 let clipScoreFilter: 'all' | '60' | '80' = 'all';
@@ -19,6 +75,7 @@ export function clearExportCaches(): void {
   pauseActiveCardVideo();
   clipThumbCache.clear();
   clipPreviewCache.clear();
+  clipPreviewListeners.clear();
   clipCaptionEventsCache.clear();
   clipPlayButtons.clear();
   activeCardVideo = null;
@@ -180,8 +237,7 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
     try {
       await client.setSettings(latest);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      toasts.show(`Could not save caption style: ${msg}`, 'danger');
+      showError(toasts, err, { context: 'settings' });
     }
   };
 
@@ -348,8 +404,7 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
       next.export.speaker_focus = checked;
       store.setSettings(next);
       void client.setSettings(next).catch((err) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        toasts.show(`Could not save setting: ${msg}`, 'danger');
+        showError(toasts, err, { context: 'settings' });
       });
     },
   });
@@ -431,16 +486,15 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
     document.body.appendChild(activePreviewModal);
   }
 
-  const previewSettingsSig = JSON.stringify({
-    aspect: state.settings?.export.aspect ?? '9:16 Vertical',
-    fit: state.settings?.export.fit ?? 'crop',
-    speaker_focus: state.settings?.export.speaker_focus ?? true,
-  });
+  const previewAspect = state.settings?.export.aspect ?? '9:16 Vertical';
+  const previewFit = state.settings?.export.fit ?? 'Crop to fill';
+  const previewSpeakerFocus = state.settings?.export.speaker_focus ?? true;
 
   const screenSyncFns = new Set<(s: AppStoreState, reloadEvents?: boolean) => void>();
   exportCaptionSyncMap.set(screen, screenSyncFns);
+  clipPreviewListeners.clear();
 
-  visibleClips.forEach((clip) => {
+  visibleClips.forEach((clip, cardIdx) => {
     const card = document.createElement('div');
     card.className = 'clip-card';
     card.dataset.testid = `clip-card-${clip.id}`;
@@ -484,7 +538,15 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
     thumbOverlay.appendChild(hookEl);
     thumbWrap.appendChild(thumbOverlay);
 
-    const previewKey = `${state.video?.path ?? ''}:${clip.id}:${clip.start.toFixed(2)}:${clip.end.toFixed(2)}:${previewSettingsSig}`;
+    const previewKey = makePreviewCacheKey(
+      state.video?.path ?? '',
+      clip.id,
+      clip.start,
+      clip.end,
+      previewAspect,
+      previewFit,
+      previewSpeakerFocus,
+    );
     let videoEl: HTMLVideoElement | null = null;
     let isLoadingPreview = false;
 
@@ -624,7 +686,8 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
 
     let clipCaptionEvents: CaptionEventItem[] = [];
     let clipCaptionMeta: { fontFamily: string; rtl: boolean; cjk: boolean } | null = null;
-    let eventsLoadedForLang: string | null = null;
+    let eventsLoadedForKey: string | null = null;
+    let activeEventsReqToken = 0;
 
     const getStyleSnapshot = (s: AppStoreState): { enabled: boolean; style: CaptionStyle; lang: string } => {
       const exp = s.settings?.export;
@@ -686,8 +749,19 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
 
     const ensureCaptionEvents = async (s: AppStoreState, forceReload = false): Promise<void> => {
       const { style, lang } = getStyleSnapshot(s);
-      const cacheKey = `${state.video?.path ?? ''}:${clip.id}:${clip.start.toFixed(2)}:${clip.end.toFixed(2)}:${lang}`;
-      if (!forceReload && eventsLoadedForLang === lang && clipCaptionEvents.length > 0) {
+      const exp = s.settings?.export;
+      const cacheKey = buildCaptionEventsCacheKey({
+        videoPath: state.video?.path ?? '',
+        clipId: clip.id,
+        start: clip.start,
+        end: clip.end,
+        lang,
+        style,
+        aspect: exp?.aspect ?? '9:16 Vertical',
+        fit: exp?.fit ?? 'Crop to fill',
+        outputHeight: exp?.output_height ?? 0,
+      });
+      if (!forceReload && eventsLoadedForKey === cacheKey && clipCaptionEvents.length > 0) {
         renderLiveCaptionFrame(s);
         return;
       }
@@ -699,27 +773,31 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
           rtl: Boolean(memCached.rtl),
           cjk: Boolean(memCached.cjk),
         };
-        eventsLoadedForLang = lang;
+        eventsLoadedForKey = cacheKey;
         renderLiveCaptionFrame(s);
         return;
       }
+      const reqToken = ++activeEventsReqToken;
       try {
         const res = await client.captionsEvents({
           clip_id: clip.id,
           t0: clip.start,
           t1: clip.end,
-          aspect: s.settings?.export.aspect ?? '9:16 Vertical',
-          fit: s.settings?.export.fit ?? 'Crop to fill',
-          output_height: s.settings?.export.output_height ?? 0,
+          aspect: exp?.aspect ?? '9:16 Vertical',
+          fit: exp?.fit ?? 'Crop to fill',
+          output_height: exp?.output_height ?? 0,
           style,
         });
+        if (reqToken !== activeEventsReqToken) {
+          return;
+        }
         clipCaptionEvents = res.events;
         clipCaptionMeta = {
           fontFamily: res.font_family || 'Noto Sans',
           rtl: Boolean(res.rtl),
           cjk: Boolean(res.cjk),
         };
-        eventsLoadedForLang = lang;
+        eventsLoadedForKey = cacheKey;
         clipCaptionEventsCache.set(cacheKey, res);
         renderLiveCaptionFrame(store.getState());
       } catch {
@@ -735,7 +813,7 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
       }
       if (reloadEvents) {
         clipCaptionEvents = [];
-        eventsLoadedForLang = null;
+        eventsLoadedForKey = null;
         if (videoEl) {
           void ensureCaptionEvents(nextState, true);
         } else {
@@ -746,13 +824,22 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
       }
     });
 
-    const mountVideo = (mediaPath: string): HTMLVideoElement => {
+    const mountVideo = (mediaPath: string, preloadMode: 'auto' | 'metadata' = 'auto'): HTMLVideoElement => {
       if (videoEl) return videoEl;
       const v = document.createElement('video');
       v.className = 'clip-card__video';
       v.src = toMediaUrl(mediaPath);
       v.playsInline = true;
-      v.preload = 'auto';
+      v.preload = preloadMode;
+      v.addEventListener('error', () => {
+        // Fallback if cached preview file was deleted or corrupted
+        clipPreviewCache.delete(previewKey);
+        if (videoEl === v) {
+          v.remove();
+          videoEl = null;
+          syncPlayerUi();
+        }
+      });
       v.addEventListener('timeupdate', () => {
         if (v.duration > 0 && Number.isFinite(v.duration)) {
           scrubber.value = String((v.currentTime / v.duration) * 100);
@@ -785,6 +872,23 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
       void ensureCaptionEvents(store.getState());
       return v;
     };
+
+    const cardPreloadMode: 'auto' | 'metadata' = cardIdx < 4 ? 'auto' : 'metadata';
+    const alreadyReadyPrev = clipPreviewCache.get(previewKey);
+    if (alreadyReadyPrev) {
+      mountVideo(alreadyReadyPrev, cardPreloadMode);
+    } else {
+      clipPreviewListeners.set(previewKey, (readyPath) => {
+        if (card.isConnected && !videoEl) {
+          mountVideo(readyPath, cardPreloadMode);
+        }
+      });
+    }
+    card.addEventListener('pointerenter', () => {
+      if (videoEl && videoEl.preload !== 'auto') {
+        videoEl.preload = 'auto';
+      }
+    });
 
     const togglePlayback = async (): Promise<void> => {
       if (isLoadingPreview) return;
@@ -823,8 +927,7 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
         const v = mountVideo(res.path);
         await v.play().catch(() => undefined);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        toasts.show(`Preview unavailable: ${msg}`, 'warn');
+        showError(toasts, err, { context: 'preview' });
       } finally {
         window.clearTimeout(loaderTimer);
         isLoadingPreview = false;
@@ -926,8 +1029,7 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
               },
             });
           }).catch((err) => {
-            const msg = err instanceof Error ? err.message : String(err);
-            toasts.show(`Could not delete clip: ${msg}`, 'danger');
+            showError(toasts, err, { context: 'clips' });
           });
         },
       });
@@ -996,8 +1098,7 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
             store.update({ clips: restored.clips, removedClips: restored.removed_clips });
             toasts.show(`Restored ${plural(ids.length, 'clip')}`, 'ok');
           }).catch((err) => {
-            const msg = err instanceof Error ? err.message : String(err);
-            toasts.show(`Could not restore clips: ${msg}`, 'danger');
+            showError(toasts, err, { context: 'clips' });
           });
         },
       });
@@ -1082,9 +1183,8 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
                 conflict_mode: conflictMode,
               });
             } catch (err) {
-              const msg = err instanceof Error ? err.message : String(err);
               store.update({ activeTask: null });
-              toasts.show(`Export failed: ${msg}`, 'danger');
+              showError(toasts, err, { context: 'export' });
             }
           };
 
@@ -1113,8 +1213,7 @@ export function renderExportScreen(container: HTMLElement, state: AppStoreState,
 
           await runExport('keep_both');
         } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          toasts.show(`Export failed: ${msg}`, 'danger');
+          showError(toasts, err, { context: 'export' });
           restoreBtn();
         }
       })();
